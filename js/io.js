@@ -46,6 +46,10 @@ export async function renderBg(m, scale, rect) {
   await p.render({ canvasContext: g, canvas: c, viewport: p.getViewport({ scale: s, offsetX: -x * scale, offsetY: -y * scale }) }).promise;
   p.cleanup(); return c;
 }
+export async function pageText(m) {
+  if (!m.b || m.n == null) return ''; const d = await pdfDoc(m.b); if (!d) return '';
+  const t = await (await d.getPage(m.n + 1)).getTextContent(); return t.items.map(i => i.str + (i.hasEOL ? ' ' : '')).join('');
+}
 export async function pageCanvas(m, objs, width) {
   const s = width / m.w, c = document.createElement('canvas'); c.width = Math.round(width); c.height = Math.round(m.h * s);
   const g = c.getContext('2d'); g.scale(s, s); K.drawPaper(g, m);
@@ -161,16 +165,17 @@ export async function buildPdf(note) {
     } else {
       pg.drawRectangle({ x: 0, y: 0, width: m.w, height: m.h, color: hex(K.PAPERS[m.c]?.[1] || '#ffffff') });
       if (m.t && m.t !== 'blank') {
-        const { L: ls, D, B, T } = K.tplLines(m.t, m.w, m.h), c1 = dark ? '#ffffff' : '#5b6fd6', c2 = '#ff4f8b';
+        const { L: ls, D, B, T } = K.tplLines(m.t, m.w, m.h), c1 = dark ? '#ffffff' : '#5b6fd6', c2 = '#b84836';
         for (const l of ls) pg.drawLine({ start: { x: l[0], y: H - l[1] }, end: { x: l[2], y: H - l[3] }, thickness: l[4] ? 1.1 : .8, color: hex(l[4] ? c2 : c1), opacity: l[4] ? .5 : dark ? .15 : .24 });
         for (const [x, y] of D) pg.drawCircle({ x, y: H - y, size: 1, color: hex(c1), opacity: .45 });
         for (const [x, y, w, h] of B) pg.drawRectangle({ x, y: H - y - h, width: w, height: h, borderColor: hex(c1), borderWidth: 1.2, borderOpacity: .5 });
-        if (T.length) { const c = document.createElement('canvas'); c.width = m.w * 3; c.height = m.h * 3; const g = c.getContext('2d'); g.scale(3, 3); g.font = `600 13px ${K.FONT}`; g.fillStyle = '#ff4f8b'; g.textAlign = 'right'; g.direction = 'rtl'; for (const [s, x, y] of T) g.fillText(s, x, y); await raster(c, 0, 0, m.w, m.h); }
+        if (T.length) { const c = document.createElement('canvas'); c.width = m.w * 3; c.height = m.h * 3; const g = c.getContext('2d'); g.scale(3, 3); g.font = `600 13px ${K.FONT}`; g.fillStyle = '#b84836'; g.textAlign = 'right'; g.direction = 'rtl'; for (const [s, x, y] of T) g.fillText(s, x, y); await raster(c, 0, 0, m.w, m.h); }
       }
     }
     for (const o of await S.loadInk(m.i)) {
       if (o.k === 'i') { const b = await S.getBlob(o.b); if (!b) continue; const im = b.type === 'image/png' ? await out.embedPng(b.data) : b.type === 'image/jpeg' ? await out.embedJpg(b.data) : null; if (im) pg.drawImage(im, { x: o.x, y: H - o.y - o.h, width: o.w, height: o.h }); else { const i = await imageReady(o.b), c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; c.getContext('2d').drawImage(i, 0, 0); await raster(c, o.x, o.y, o.w, o.h); } continue; }
       if (o.k === 't') { const h = K.textLayout(o).h + o.fs * .3, c = document.createElement('canvas'), s = Math.min(4, 3000 / Math.max(o.w, h)); c.width = Math.ceil(o.w * s); c.height = Math.ceil(h * s); const g = c.getContext('2d'); g.scale(s, s); g.translate(-o.x, -o.y); K.drawObj(g, o, dark); await raster(c, o.x, o.y, o.w, h); continue; }
+      if (o.k === 'm') { const q = { x: o.x, y: H - o.y - o.h, width: o.w, height: o.h }, c = hex(o.c, dark); pg.drawRectangle(o.o ? { ...q, borderColor: c, borderWidth: 1, borderDashArray: [5, 4], borderOpacity: .8 } : { ...q, color: c }); continue; }
       const path = K.svgOf(o); if (!path) continue; const col = hex(o.c, dark);
       if (K.isLine(o.k)) pg.drawSvgPath(path, { x: 0, y: H, borderColor: col, borderWidth: o.w, borderLineCap: LineCapStyle.Round, borderOpacity: o.k === 'h' ? .5 : 1, blendMode: o.k === 'h' && !dark ? BlendMode.Multiply : BlendMode.Normal });
       else pg.drawSvgPath(path, { x: 0, y: H, color: col, opacity: o.k === 'p' ? .7 : 1 });

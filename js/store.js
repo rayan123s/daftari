@@ -28,6 +28,7 @@ export async function put(s, v) {
   }
 }
 export const get = async (s, id) => db ? req(db.transaction(s).objectStore(s).get(id)) : mem[s].get(id);
+export const keys = async s => db ? req(db.transaction(s).objectStore(s).getAllKeys()) : [...mem[s].keys()];
 export const del = async (s, id) => db ? req(db.transaction(s, 'readwrite').objectStore(s).delete(id)) : mem[s].delete(id);
 export const all = async s => db ? req(db.transaction(s).objectStore(s).getAll()) : [...mem[s].values()];
 
@@ -76,19 +77,23 @@ export function getBlob(id) {
 
 export const blobsOf = async it => {
   const s = new Set(); if (it.b) s.add(it.b);
+  for (const r of it.rec || []) s.add(r.i); for (const c of it.cards || []) for (const b of [c.qb, c.ab]) if (b) s.add(b); for (const o of it.objs || []) if (o.b) s.add(o.b);
   for (const p of it.pages || []) { if (p.b) s.add(p.b); if (it.pr?.[p.i]) for (const o of await loadInk(p.i)) if (o.b) s.add(o.b); }
   return s;
 };
 export const children = id => [...items.values()].filter(i => i.parent === id);
+// يحذف الملفات التي ما عاد يستخدمها أي عنصر
+export async function dropBlobs(ids) {
+  const mine = new Set(ids); if (!mine.size) return;
+  for (const o of items.values()) for (const b of await blobsOf(o)) mine.delete(b);
+  for (const b of mine) { await del('blobs', b); await del('dirty', 'b:' + b); await mark('x:b:' + b); }
+}
 export async function destroy(it) {
   for (const c of children(it.id)) await destroy(c);
   const mine = await blobsOf(it);
   items.delete(it.id);
   await del('items', it.id);
-  if (mine.size) {
-    for (const o of items.values()) for (const b of await blobsOf(o)) mine.delete(b);
-    for (const b of mine) { await del('blobs', b); await mark('x:b:' + b); }
-  }
+  await dropBlobs(mine);
   for (const p of it.pages || []) { await del('inks', p.i); await del('thumbs', p.i); await del('dirty', 'p:' + p.i + ':' + it.id); if (it.pr?.[p.i]) await mark('x:p:' + p.i); }
   await del('dirty', 'i:' + it.id);
   await mark('x:i:' + it.id);
