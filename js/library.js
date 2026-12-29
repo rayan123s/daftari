@@ -15,7 +15,7 @@ export function cover(cv = {}, name = '', cls = '') {
   if (name && cls) c.append(el('div', { class: 'lb', dir: 'auto' }, name)); return c;
 }
 const count = (n, one, two, few, many) => n === 1 ? one : n === 2 ? two : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
-const VERSION = 3;
+const VERSION = 4;
 let sec = prefs.sec || 'all', folder = null, q = '', deck = null;
 const DOC = new Set(['note', 'folder', 'file']);
 const lib = $('#library'), grid = $('#grid');
@@ -138,7 +138,7 @@ async function take(files) { const m = await IO.importFiles(files, folder); if (
 async function doImport() { const f = await IO.pick(''); if (f.length) take(f); }
 
 function status() {
-  const s = Sync.state, map = { local: ['device', 'محفوظ على هذا الجهاز'], sync: ['cloud', 'أحفظ نسخة في السحابة…'], ok: ['cloud', 'محفوظ على الجهاز والسحابة'], wait: ['cloudOff', 'محفوظ على الجهاز، السحابة بالانتظار'], full: ['cloudOff', 'السحابة امتلأت'] }[s.mode], b = $('#status');
+  const s = Sync.state, map = { local: ['settings', 'الإعدادات والحفظ'], sync: ['cloud', 'أحفظ نسخة في السحابة…'], ok: ['cloud', 'محفوظ على الجهاز والسحابة'], wait: ['cloudOff', 'محفوظ على الجهاز، السحابة بالانتظار'], full: ['cloudOff', 'السحابة امتلأت'] }[s.mode], b = $('#status');
   b.innerHTML = icon(map[0]); b.title = map[1]; b.setAttribute('aria-label', map[1]);
 }
 // يمسح ملفات التطبيق المخزنة فقط ويجيب الأحدث. الدفاتر في مكان ثاني وما تتأثر.
@@ -149,11 +149,12 @@ async function update() {
 }
 async function storage() {
   const e = await navigator.storage?.estimate?.().catch(() => null), lo = []; for (const i of live()) if (i.t !== 'folder' && await Sync.localOnly(i)) lo.push(i.name);
-  const body = el('div', { class: 'paper' }, el('p', {}, { local: 'كل شغلك محفوظ داخل هذا الجهاز فقط. خذ نسخة احتياطية كل فترة.', sync: 'أحفظ نسخة في السحابة الآن.', ok: 'شغلك محفوظ على الجهاز، ومعه نسخة سحابية تظهر على أجهزتك الثانية.' }[Sync.state.mode] || Sync.state.note), e?.usage ? el('p', {}, `المستخدم على الجهاز: ${fmtSize(e.usage)}${e.quota ? ` من ${fmtSize(e.quota)} يسمح بها المتصفح` : ''}`) : null,
+  const theme = el('div', { class: 'seg' }, [['light', 'فاتح'], ['dark', 'ليلي'], ['auto', 'مثل الآيباد']].map(([k, n]) => el('button', { type: 'button', class: (prefs.theme || 'light') === k ? 'on' : '', onclick(e) { pref('theme', k); document.documentElement.dataset.theme = k; theme.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === e.currentTarget)); } }, n)));
+  const body = el('div', { class: 'paper' }, theme, el('p', {}, { local: 'كل شغلك محفوظ داخل هذا الجهاز فقط. خذ نسخة احتياطية كل فترة.', sync: 'أحفظ نسخة في السحابة الآن.', ok: 'شغلك محفوظ على الجهاز، ومعه نسخة سحابية تظهر على أجهزتك الثانية.' }[Sync.state.mode] || Sync.state.note), e?.usage ? el('p', {}, `المستخدم على الجهاز: ${fmtSize(e.usage)}${e.quota ? ` من ${fmtSize(e.quota)} يسمح بها المتصفح` : ''}`) : null,
     lo.length ? el('p', {}, 'على هذا الجهاز فقط، لأن حجمها أو نوعها لا يدخل السحابة: ' + lo.join('، ')) : null,
     el('div', { class: 'row' }, el('button', { type: 'button', class: 'soft', icon: 'zip', onclick() { body.closest('dialog').dispatchEvent(new Event('cancel', { cancelable: true })); IO.backup(); } }, 'نسخة احتياطية كاملة'), el('button', { type: 'button', class: 'soft', icon: 'restore', async onclick() { const [f] = await IO.pick('.zip,application/zip', false); if (f) { body.closest('dialog')?.dispatchEvent(new Event('cancel', { cancelable: true })); IO.restore(f); } } }, 'استرجاع نسخة')),
     el('div', { class: 'row' }, el('span', { style: 'flex:1' }, 'النسخة ' + VERSION), window.claude?.use ? null : el('button', { type: 'button', class: 'soft', icon: 'flip', onclick: update }, 'تحديث التطبيق')));
-  dialog('الحفظ والمساحة', body, [{ label: 'تم', main: true, value: 1 }]);
+  dialog('الإعدادات والحفظ', body, [{ label: 'تم', main: true, value: 1 }]);
 }
 export function init() {
   $('#new').innerHTML = icon('plus'); $('#new').append(el('span', {}, 'دفتر جديد')); $('#import').innerHTML = icon('up') + '<span>استيراد</span>'; $('#sort').innerHTML = icon('sort'); $('#trashbtn').innerHTML = icon('trash'); $('#newfolder').innerHTML = icon('folderPlus'); $('#find i').innerHTML = icon('search');

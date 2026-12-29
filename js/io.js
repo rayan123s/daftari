@@ -1,6 +1,6 @@
 // استيراد وتصدير: PDF، صور، ملفات، ونسخة احتياطية كاملة.
 import * as S from './store.js';
-import { uid, toast, busy, ask } from './util.js';
+import { uid, toast, busy, ask, dialog, el } from './util.js';
 import * as K from './ink.js';
 
 const here = p => new URL('../' + p, import.meta.url).href;
@@ -81,12 +81,12 @@ export async function addImage(file) {               // يصغّر الصور ا
   } finally { URL.revokeObjectURL(u); }
 }
 export async function pdfPages(file) {
-  const data = await file.arrayBuffer(); let d, pw;
+  const data = await S.read(file); let d, pw;
   for (;;) {
     try { d = await openPdf(data, pw); break; }
     catch (e) { if (e?.name !== 'PasswordException') throw e; busy(); pw = await ask(pw ? 'كلمة المرور غير صحيحة، جرّب مرة ثانية' : 'الملف محمي، اكتب كلمة المرور', '', 'فتح'); if (!pw) return null; busy('أفتح الملف…'); }
   }
-  const b = await S.putBlob(new Blob([data], { type: 'application/pdf' }), file.name), pages = [];
+  const b = await S.putBlob({ type: 'application/pdf' }, file.name, data), pages = [];
   if (pw) await S.put('blobs', { ...(await S.get('blobs', b)), pw });
   for (let n = 0; n < d.numPages; n++) {
     const v = (await d.getPage(n + 1)).getViewport({ scale: 1 }), k = (v.width > v.height ? 877 : 620) / v.width;
@@ -97,30 +97,29 @@ export async function pdfPages(file) {
 }
 export const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 export const isImg = f => /^image\//.test(f.type) && !/svg/.test(f.type);
+const why = (e, n) => e?.name === 'QuotaExceededError' ? `مساحة الجهاز لا تكفي لملف «${n}».`
+  : e?.name === 'FileReadError' ? `الآيباد ما قدر يقرأ «${n}». افتحه مرة في تطبيق الملفات حتى يكتمل تنزيله، ثم استورده.`
+  : `تعذر استيراد «${n}». الرمز: ${e?.name || 'خطأ'}${e?.message ? '، ' + String(e.message).slice(0, 90) : ''}`;
 export async function importFiles(files, parent) {
-  const made = []; files = [...files];
+  const made = [], bad = []; files = [...files];
+  const each = async (f, run) => { try { await run(); } catch (e) { console.warn(f.name, e); bad.push(why(e, f.name)); } };
   try {
-    const pics = files.filter(isImg);
-    if (pics.length) {
-      busy('أضيف الصور…'); const pages = [];
-      for (const f of pics) { try { const r = await addImage(f), w = r.w > r.h ? 877 : 620; pages.push({ i: uid(), w, h: Math.round(w * r.h / r.w), b: r.id, c: 'white' }); } catch { toast(`تعذر فتح الصورة ${f.name}`); } }
-      if (pages.length) { const it = S.newItem('note', base(pics[0].name) || 'صور', parent, { pages, cv: { c: 3, p: 0 }, pr: {} }); await S.saveItem(it); made.push(it); }
-    }
-    for (const f of files) {
-      if (isImg(f)) continue;
-      if (isPdf(f)) {
-        busy('أفتح ' + f.name);
-        try { const pages = await pdfPages(f); if (!pages) continue; const it = S.newItem('note', base(f.name), parent, { pages, pdf: 1, cv: { c: 1, p: 0 }, pr: {} }); await S.saveItem(it); made.push(it); }
-        catch (e) { console.warn(e); toast(`تعذر فتح ${f.name}. قد يكون الملف تالفًا.`); }
-      } else if (/\.daftari\.zip$/i.test(f.name)) { await restore(f); }
+    const pics = files.filter(isImg), pages = [];
+    if (pics.length) busy('أضيف الصور…');
+    for (const f of pics) await each(f, async () => { const r = await addImage(f), w = r.w > r.h ? 877 : 620; pages.push({ i: uid(), w, h: Math.round(w * r.h / r.w), b: r.id, c: 'white' }); });
+    if (pages.length) await each(pics[0], async () => { const it = S.newItem('note', base(pics[0].name) || 'صور', parent, { pages, cv: { c: 3, p: 0 }, pr: {} }); await S.saveItem(it); made.push(it); });
+    for (const f of files) if (!isImg(f)) await each(f, async () => {
+      if (isPdf(f)) { busy('أفتح ' + f.name); const pages = await pdfPages(f); if (!pages) return; const it = S.newItem('note', base(f.name), parent, { pages, pdf: 1, cv: { c: 1, p: 0 }, pr: {} }); await S.saveItem(it); made.push(it); }
+      else if (/\.daftari[^/]*\.zip$/i.test(f.name)) await restore(f);
       else { busy('أحفظ ' + f.name); const b = await S.putBlob(f, f.name), it = S.newItem('file', f.name, parent, { b, size: f.size, mime: f.type }); await S.saveItem(it); made.push(it); }
-    }
-  } catch (e) { console.warn(e); toast(e?.name === 'QuotaExceededError' ? 'مساحة الجهاز لا تكفي لهذا الملف.' : 'ما قدرت أكمل الاستيراد. جرّب مرة ثانية.'); }
-  finally { busy(); }
+    });
+  } finally { busy(); }
+  if (bad.length) await dialog('ما اكتمل الاستيراد', el('div', { class: 'paper' }, bad.map(t => el('p', { dir: 'auto' }, t))), [{ label: 'تم', main: true, value: 1 }]);
   return made;
 }
 export function pick(accept, multiple = true) {
-  return new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept || ''; i.multiple = multiple; i.hidden = true; document.body.append(i); i.onchange = () => { ok([...i.files]); i.remove(); }; i.oncancel = () => { ok([]); i.remove(); }; i.click(); });
+  document.querySelectorAll('input.pick').forEach(x => x.remove());      // يبقى الحقل في الصفحة إلى أن تكتمل القراءة
+  return new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept || ''; i.multiple = multiple; i.hidden = true; i.className = 'pick'; document.body.append(i); i.onchange = () => { ok([...i.files]); }; i.oncancel = () => { ok([]); i.remove(); }; i.click(); });
 }
 
 // ——— حفظ خارج التطبيق ———
@@ -210,7 +209,7 @@ export async function backup() {
 export async function restore(file) {
   busy('أسترجع النسخة…');
   try {
-    const F = await fflate(), z = F.unzipSync(new Uint8Array(await file.arrayBuffer())), d = JSON.parse(F.strFromU8(z['data.json'])); let n = 0;
+    const F = await fflate(), z = F.unzipSync(new Uint8Array(await S.read(file))), d = JSON.parse(F.strFromU8(z['data.json'])); let n = 0;
     for (const [id, m] of Object.entries(d.blobs)) if (z['blobs/' + id] && !(await S.get('blobs', id))) { await S.put('blobs', { id, ...m, data: z['blobs/' + id].slice().buffer }); await S.mark('b:' + id); }
     const inks = new Map(d.inks.map(i => [i.id, i]));
     for (const it of d.items) {

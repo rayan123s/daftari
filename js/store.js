@@ -5,32 +5,38 @@ const mem = { items: new Map(), inks: new Map(), blobs: new Map(), dirty: new Ma
 let db = null;
 export let localOK = true;
 
-const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const connect = () => new Promise((ok, no) => {
+  const r = indexedDB.open('daftari', 1);
+  r.onupgradeneeded = () => { for (const s of Object.keys(mem)) r.result.createObjectStore(s, { keyPath: s === 'dirty' ? 'k' : 'id' }); };
+  r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); }; r.onerror = () => no(r.error);
+  setTimeout(() => no(new Error('timeout')), 6000);
+});
 export async function open() {
-  try {
-    db = await new Promise((ok, no) => {
-      const r = indexedDB.open('daftari', 1);
-      r.onupgradeneeded = () => { for (const s of Object.keys(mem)) r.result.createObjectStore(s, { keyPath: s === 'dirty' ? 'k' : 'id' }); };
-      r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
-      setTimeout(() => no(new Error('timeout')), 6000);
-    });
-    db.onversionchange = () => db.close();
-  } catch (e) { console.warn('IndexedDB', e); db = null; localOK = false; }
+  try { db = await connect(); } catch (e) { console.warn('IndexedDB', e); db = null; localOK = false; }
   for (const it of await all('items')) items.set(it.id, it);
 }
-export async function put(s, v) {
-  if (!db) { mem[s].set(v.id ?? v.k, v); return; }
-  try { await req(db.transaction(s, 'readwrite').objectStore(s).put(v)); }
+// الآيباد أحيانًا يقطع الاتصال بالتخزين بعد الخروج من التطبيق (مثل فتح نافذة اختيار الملفات)، فنعيد الاتصال ونكرر العملية
+let again = null;
+async function op(s, mode, f) {
+  const go = () => new Promise((ok, no) => {
+    const t = db.transaction(s, mode), r = f(t.objectStore(s)); let v;
+    r.onsuccess = () => { v = r.result; if (mode === 'readonly') ok(v); };
+    t.oncomplete = () => ok(v); t.onabort = t.onerror = () => no(r.error || t.error || new Error('abort'));
+  });
+  try { return await go(); }
   catch (e) {
-    if (e?.name === 'QuotaExceededError') emit('full');
-    else if (e?.name === 'InvalidStateError') { db = await req(indexedDB.open('daftari', 1)); return req(db.transaction(s, 'readwrite').objectStore(s).put(v)); }
-    throw e;
+    if (e?.name === 'QuotaExceededError') { emit('full'); throw e; }
+    if (e?.name === 'DataCloneError' || e?.name === 'DataError') throw e;
+    console.warn('retry', e); const old = db;
+    again ||= (async () => { try { old.close(); } catch {} db = await connect(); })().finally(() => (again = null));
+    await again; return go();
   }
 }
-export const get = async (s, id) => db ? req(db.transaction(s).objectStore(s).get(id)) : mem[s].get(id);
-export const keys = async s => db ? req(db.transaction(s).objectStore(s).getAllKeys()) : [...mem[s].keys()];
-export const del = async (s, id) => db ? req(db.transaction(s, 'readwrite').objectStore(s).delete(id)) : mem[s].delete(id);
-export const all = async s => db ? req(db.transaction(s).objectStore(s).getAll()) : [...mem[s].values()];
+export async function put(s, v) { if (!db) { mem[s].set(v.id ?? v.k, v); return; } await op(s, 'readwrite', o => o.put(v)); }
+export const get = async (s, id) => db ? op(s, 'readonly', o => o.get(id)) : mem[s].get(id);
+export const keys = async s => db ? op(s, 'readonly', o => o.getAllKeys()) : [...mem[s].keys()];
+export const del = async (s, id) => db ? op(s, 'readwrite', o => o.delete(id)) : mem[s].delete(id);
+export const all = async s => db ? op(s, 'readonly', o => o.getAll()) : [...mem[s].values()];
 
 let markN = 0;
 export async function mark(k) { await put('dirty', { k, u: Date.now() + '.' + ++markN }); emit('dirty'); }
@@ -55,9 +61,15 @@ export async function saveInk(note, pid, objs) {
 }
 export const loadInk = async pid => (await get('inks', pid))?.o || [];
 
-export async function putBlob(blob, name = '') {
-  const id = uid();
-  await put('blobs', { id, data: await blob.arrayBuffer(), type: blob.type, name, size: blob.size });
+// قراءة الملف بطريقتين، لأن Safari يفشل أحيانًا في الأولى
+export async function read(f) {
+  try { return await f.arrayBuffer(); } catch (e) { console.warn('read', e); }
+  try { return await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsArrayBuffer(f); }); }
+  catch (e) { throw Object.assign(new Error('read: ' + (e?.message || e)), { name: 'FileReadError' }); }
+}
+export async function putBlob(blob, name = '', data) {
+  const id = uid(); data ||= await read(blob);
+  await put('blobs', { id, data, type: blob.type, name, size: data.byteLength });
   await mark('b:' + id);
   return id;
 }
