@@ -1,0 +1,260 @@
+// محرّك الحبر: ترميز النقاط، رسم الأقلام، الورق، الأشكال، والممحاة.
+import { getStroke } from '../vendor/perfect-freehand.js';
+import { uid } from './util.js';
+export const FONT = '"Readex Pro",system-ui,sans-serif';
+export const INK = '#1f1a3d';
+const Q = 20;                                   // دقة 1/20 من النقطة
+
+export function encode(pts) {
+  const out = []; let px = 0, py = 0;
+  const v = n => { n = n < 0 ? -n * 2 - 1 : n * 2; while (n > 127) { out.push(n & 127 | 128); n = Math.floor(n / 128); } out.push(n); };
+  for (let i = 0; i < pts.length; i += 3) {
+    const x = Math.round(pts[i] * Q), y = Math.round(pts[i + 1] * Q);
+    v(x - px); v(y - py); out.push(Math.round(Math.min(1, Math.max(0, pts[i + 2])) * 255)); px = x; py = y;
+  }
+  let s = ''; for (let i = 0; i < out.length; i += 8192) s += String.fromCharCode(...out.slice(i, i + 8192));
+  return btoa(s);
+}
+export function decode(d) {
+  const s = atob(d), out = []; let i = 0, x = 0, y = 0;
+  const v = () => { let n = 0, m = 1, b; do { b = s.charCodeAt(i++); n += (b & 127) * m; m *= 128; } while (b & 128); return n & 1 ? -(n + 1) / 2 : n / 2; };
+  while (i < s.length) { x += v(); y += v(); out.push(x / Q, y / Q, s.charCodeAt(i++) / 255); }
+  return out;
+}
+
+const cache = new WeakMap();
+const C = o => { let c = cache.get(o); if (!c) cache.set(o, c = {}); return c; };
+export const points = o => { const c = C(o); return c.pts ||= decode(o.d); };
+export function mkStroke(k, c, w, pts, extra) { const o = { i: uid(), k, c, w, d: encode(pts), ...extra }; C(o).pts = decode(o.d); return o; }
+
+const OPT = {
+  f: { thinning: .62, smoothing: .5, streamline: .32, f: 1 },
+  b: { thinning: .12, smoothing: .5, streamline: .32, f: .8 },
+  r: { thinning: .85, smoothing: .6, streamline: .45, f: 1.9, start: 1 },
+  p: { thinning: .35, smoothing: .35, streamline: .22, f: .95 },
+};
+export function outline(k, w, pts, sim) {
+  const o = OPT[k], a = [];
+  for (let i = 0; i < pts.length; i += 3) a.push([pts[i], pts[i + 1], sim ? .5 : Math.pow(pts[i + 2], .7)]);
+  const t = o.start ? { start: { taper: w * 4 }, end: { taper: w * 6 } } : {};
+  return getStroke(a, { size: w * o.f, thinning: o.thinning, smoothing: o.smoothing, streamline: o.streamline, simulatePressure: !!sim, last: true, ...t });
+}
+const n = v => Math.round(v * 100) / 100;
+export function outlineSvg(ol) {
+  if (ol.length < 3) return '';
+  let s = `M${n(ol[0][0])} ${n(ol[0][1])}Q`;
+  for (let i = 0; i < ol.length; i++) { const a = ol[i], b = ol[(i + 1) % ol.length]; s += `${n(a[0])} ${n(a[1])} ${n((a[0] + b[0]) / 2)} ${n((a[1] + b[1]) / 2)} `; }
+  return s + 'Z';
+}
+export function lineSvg(pts, smooth, closed) {
+  let s = `M${n(pts[0])} ${n(pts[1])}`;
+  if (pts.length === 3) return s + `L${n(pts[0] + .1)} ${n(pts[1])}`;
+  for (let i = 3; i < pts.length; i += 3)
+    s += smooth && i + 3 < pts.length ? `Q${n(pts[i])} ${n(pts[i + 1])} ${n((pts[i] + pts[i + 3]) / 2)} ${n((pts[i + 1] + pts[i + 4]) / 2)}` : `L${n(pts[i])} ${n(pts[i + 1])}`;
+  return s + (closed ? 'Z' : '');
+}
+export const isLine = k => k === 'h' || k === 'l';
+export function svgOf(o) { const p = points(o); return isLine(o.k) ? lineSvg(p, o.k === 'h' && !o.g, o.z) : outlineSvg(outline(o.k, o.w, p, o.s)); }
+const pathOf = o => { const c = C(o); return c.path ||= new Path2D(svgOf(o)); };
+
+export function bbox(o) {
+  const c = C(o); if (c.bb) return c.bb;
+  if (o.k === 'i') return c.bb = [o.x, o.y, o.x + o.w, o.y + o.h];
+  if (o.k === 't') return c.bb = [o.x, o.y, o.x + o.w, o.y + textLayout(o).h];
+  const p = points(o); let a = 1e9, b = 1e9, d = -1e9, e = -1e9;
+  for (let i = 0; i < p.length; i += 3) { a = Math.min(a, p[i]); b = Math.min(b, p[i + 1]); d = Math.max(d, p[i]); e = Math.max(e, p[i + 1]); }
+  const m = o.w * (o.k === 'r' ? 1.6 : 1) + 1;
+  return c.bb = [a - m, b - m, d + m, e + m];
+}
+export const hitBB = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+export const joinBB = l => l.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])], [1e9, 1e9, -1e9, -1e9]);
+
+// ——— النص ———
+const mctx = document.createElement('canvas').getContext('2d');
+export const isRtl = s => /^[^A-Za-z\u0590-\u08ff]*[\u0590-\u08ff]/.test(s);
+export function textLayout(o) {
+  const c = C(o); if (c.tl) return c.tl;
+  mctx.font = `${o.fs}px ${FONT}`;
+  const lines = [];
+  for (const para of o.v.split('\n')) {
+    const rtl = isRtl(para); let cur = '';
+    for (let word of para.split(/(?<=\s)/)) {
+      if (cur && mctx.measureText((cur + word).trimEnd()).width > o.w) { lines.push([cur, rtl]); cur = ''; }
+      while (mctx.measureText(word.trimEnd()).width > o.w && word.length > 1) {
+        let j = word.length - 1; while (j > 1 && mctx.measureText(word.slice(0, j)).width > o.w) j--;
+        lines.push([word.slice(0, j), rtl]); word = word.slice(j);
+      }
+      cur += word;
+    }
+    lines.push([cur, rtl]);
+  }
+  return c.tl = { lines, h: lines.length * o.fs * 1.5 };
+}
+export const clearTextCache = objs => { for (const o of objs) if (o.k === 't') cache.delete(o); };
+
+// ——— الرسم ———
+const grain = {};
+function pencilFill(ctx, color) {
+  if (!grain[color]) {
+    const c = document.createElement('canvas'); c.width = c.height = 96; const g = c.getContext('2d');
+    g.fillStyle = color; g.fillRect(0, 0, 96, 96);
+    const im = g.getImageData(0, 0, 96, 96); let s = 7;
+    for (let i = 3; i < im.data.length; i += 4) { s = (s * 16807) % 2147483647; im.data[i] = 95 + (s % 160); }
+    g.putImageData(im, 0, 0);
+    const p = ctx.createPattern(c, 'repeat'); p.setTransform?.(new DOMMatrix().scale(.4)); grain[color] = p;
+  }
+  return grain[color];
+}
+export const showColor = (c, dark) => dark && c === INK ? '#ffffff' : c;
+export function drawObj(ctx, o, dark, img, svgPath) {
+  if (o.k === 'i') {
+    const im = img?.(o.b);
+    if (im) ctx.drawImage(im, o.x, o.y, o.w, o.h);
+    else { ctx.fillStyle = '#8882'; ctx.fillRect(o.x, o.y, o.w, o.h); }
+    return;
+  }
+  const col = showColor(o.c, dark);
+  if (o.k === 't') {
+    ctx.save(); ctx.font = `${o.fs}px ${FONT}`; ctx.fillStyle = col; ctx.textBaseline = 'alphabetic';
+    textLayout(o).lines.forEach(([s, rtl], i) => { ctx.direction = rtl ? 'rtl' : 'ltr'; ctx.textAlign = rtl ? 'right' : 'left'; ctx.fillText(s.trimEnd(), rtl ? o.x + o.w : o.x, o.y + o.fs * (1.5 * i + 1.1)); });
+    ctx.restore(); return;
+  }
+  const p = svgPath || pathOf(o);
+  if (isLine(o.k)) {
+    ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = o.w; ctx.lineJoin = ctx.lineCap = 'round';
+    if (o.k === 'h') { ctx.globalAlpha = dark ? .4 : .5; if (!dark && !o.live) ctx.globalCompositeOperation = 'multiply'; }
+    ctx.stroke(p); ctx.restore(); return;
+  }
+  ctx.fillStyle = o.k === 'p' ? pencilFill(ctx, col) : col;
+  ctx.fill(p);
+}
+
+// ——— الورق ———
+export const PAPERS = { white: ['أبيض', '#ffffff'], cream: ['كريمي', '#fff6df'], pink: ['وردي', '#ffeef3'], blue: ['سماوي', '#e9f5ff'], dark: ['ليلي', '#221d3d'] };
+export const TPLS = { blank: 'سادة', lines: 'مسطّر', grid: 'مربعات', dots: 'منقّط', cornell: 'كورنيل', todo: 'مهام', week: 'أسبوع' };
+export const SIZES = { a4: ['A4 طولي', 620, 877], a4l: ['A4 عرضي', 877, 620], wide: ['شاشة 4:3', 860, 645], long: ['طويلة', 620, 1600] };
+// يرجع خطوط القالب كبيانات حتى يستخدمها الرسم وتصدير PDF معًا
+export function tplLines(t, w, h) {
+  const L = [], D = [], B = [], T = [], g = 28, top = 76;
+  if (t === 'lines' || t === 'cornell') for (let y = top; y < h - 24; y += g) L.push([t === 'cornell' ? 0 : 28, y, t === 'cornell' ? w : w - 28, y]);
+  if (t === 'lines') L.push([w - 74, 0, w - 74, h, 1]);
+  if (t === 'cornell') { L.push([w - 170, top - g, w - 170, h - 170, 1], [0, h - 170, w, h - 170, 1], [0, top - g, w, top - g, 1]); }
+  if (t === 'grid') { const s = 22; for (let y = s; y < h; y += s) L.push([0, y, w, y]); for (let x = (w % s) / 2; x < w; x += s) L.push([x, 0, x, h]); }
+  if (t === 'dots') { const s = 22; for (let y = s; y < h; y += s) for (let x = (w % s) / 2 || s; x < w; x += s) D.push([x, y]); }
+  if (t === 'todo') for (let y = 92; y < h - 30; y += 38) { B.push([w - 56, y - 19, 19, 19]); L.push([32, y, w - 72, y]); }
+  if (t === 'week') {
+    const d = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'ملاحظات'], c = (w - 60) / 2, r = (h - 100) / 4;
+    d.forEach((s, i) => { const x = i % 2 ? 24 : 36 + c, y = 68 + (i >> 1) * (r + 6); B.push([x, y, c, r - 4]); T.push([s, x + c - 12, y + 24]); });
+  }
+  return { L, D, B, T };
+}
+export function drawPaper(ctx, m) {
+  const dark = m.c === 'dark';
+  ctx.fillStyle = (PAPERS[m.c] || PAPERS.white)[1]; ctx.fillRect(0, 0, m.w, m.h);
+  if (m.b || !m.t || m.t === 'blank') return;
+  const { L, D, B, T } = tplLines(m.t, m.w, m.h);
+  const line = dark ? '#ffffff26' : '#5b6fd63d', strong = dark ? '#ff7aa880' : '#ff4f8b80';
+  for (const s of [0, 1]) {
+    ctx.beginPath(); ctx.strokeStyle = s ? strong : line; ctx.lineWidth = s ? 1.1 : .8;
+    for (const l of L) if (!!l[4] === !!s) { ctx.moveTo(l[0], l[1]); ctx.lineTo(l[2], l[3]); }
+    ctx.stroke();
+  }
+  ctx.fillStyle = dark ? '#ffffff40' : '#5b6fd673'; ctx.beginPath();
+  for (const [x, y] of D) { ctx.moveTo(x + 1, y); ctx.arc(x, y, 1, 0, 7); }
+  ctx.fill();
+  ctx.strokeStyle = dark ? '#ffffff59' : '#5b6fd680'; ctx.lineWidth = 1.2;
+  for (const b of B) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(...b, 5) : ctx.rect(...b); ctx.stroke(); }
+  ctx.font = `600 13px ${FONT}`; ctx.fillStyle = strong; ctx.textAlign = 'right'; ctx.direction = 'rtl';
+  for (const [s, x, y] of T) ctx.fillText(s, x, y);
+}
+
+// ——— الهندسة ———
+export const segDist = (px, py, ax, ay, bx, by) => {
+  const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l)) : 0;
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+};
+export function hits(o, x, y, r) {
+  const b = bbox(o); if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return false;
+  if (o.k === 'i' || o.k === 't') return true;
+  const p = points(o), R = r + o.w / 2, N = p.length;
+  if (N === 3) return Math.hypot(p[0] - x, p[1] - y) < R;
+  for (let i = 3; i < N; i += 3) if (segDist(x, y, p[i - 3], p[i - 2], p[i], p[i + 1]) < R) return true;
+  return !!o.z && segDist(x, y, p[N - 3], p[N - 2], p[0], p[1]) < R;
+}
+// يقص الجزء الواقع تحت الممحاة ويرجع الأجزاء الباقية
+export function split(o, x, y, r) {
+  let p = points(o); const R = r + o.w * .3, step = Math.max(.8, r / 3), dense = [];
+  if (o.z) p = [...p, p[0], p[1], p[2]];
+  for (let i = 0; i < p.length; i += 3) {
+    if (i) { const d = Math.hypot(p[i] - p[i - 3], p[i + 1] - p[i - 2]), k = Math.floor(d / step); for (let j = 1; j < k; j++) { const t = j / k; dense.push(p[i - 3] + (p[i] - p[i - 3]) * t, p[i - 2] + (p[i + 1] - p[i - 2]) * t, p[i - 1] + (p[i + 2] - p[i - 1]) * t); } }
+    dense.push(p[i], p[i + 1], p[i + 2]);
+  }
+  const out = []; let cur = [], cut = false;
+  for (let i = 0; i < dense.length; i += 3)
+    if (Math.hypot(dense[i] - x, dense[i + 1] - y) < R) { cut = true; if (cur.length > 3) out.push(cur); cur = []; } else cur.push(dense[i], dense[i + 1], dense[i + 2]);
+  if (!cut) return [o];
+  if (cur.length > 3) out.push(cur);
+  return out.map(q => mkStroke(o.k, o.c, o.w, q, { ...(o.s && { s: 1 }), ...(o.g && { g: 1 }) }));
+}
+export function transform(o, s, ox, oy, dx, dy, keepId = true) {
+  const id = keepId ? o.i : uid(), X = v => ox + (v - ox) * s + dx, Y = v => oy + (v - oy) * s + dy;
+  if (o.k === 'i') return { ...o, i: id, x: X(o.x), y: Y(o.y), w: o.w * s, h: o.h * s };
+  if (o.k === 't') return { ...o, i: id, x: X(o.x), y: Y(o.y), w: o.w * s, fs: o.fs * s };
+  const p = points(o), q = new Array(p.length);
+  for (let i = 0; i < p.length; i += 3) { q[i] = X(p[i]); q[i + 1] = Y(p[i + 1]); q[i + 2] = p[i + 2]; }
+  return { ...mkStroke(o.k, o.c, o.w * s, q), ...o, i: id, w: o.w * s, d: encode(q) };
+}
+export function inPoly(x, y, poly) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [a, b] = poly[i], [d, e] = poly[j]; if (b > y !== e > y && x < (d - a) * (y - b) / (e - b) + a) c = !c; }
+  return c;
+}
+export function lassoed(o, poly) {
+  if (o.k === 'i' || o.k === 't') { const b = bbox(o); return inPoly((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, poly); }
+  const p = points(o); let n = 0, t = 0; const st = 3 * Math.max(1, Math.floor(p.length / 90));
+  for (let i = 0; i < p.length; i += st) { t++; if (inPoly(p[i], p[i + 1], poly)) n++; }
+  return n / t > .55;
+}
+
+// ——— الأشكال ———
+export function shapePts(kind, x0, y0, x1, y1) {
+  const P = a => a.flatMap(([x, y]) => [x, y, .5]);
+  if (kind === 'line') return P([[x0, y0], [x1, y1]]);
+  if (kind === 'arrow') { const a = Math.atan2(y1 - y0, x1 - x0), l = Math.min(22, Math.hypot(x1 - x0, y1 - y0) * .35), h = s => [x1 - l * Math.cos(a + s), y1 - l * Math.sin(a + s)]; return P([[x0, y0], [x1, y1], h(.5), [x1, y1], h(-.5)]); }
+  if (kind === 'rect') return P([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+  if (kind === 'tri') return P([[(x0 + x1) / 2, y0], [x1, y1], [x0, y1]]);
+  const a = []; for (let i = 0; i < 72; i++) { const t = i / 36 * Math.PI; a.push([(x0 + x1) / 2 + (x1 - x0) / 2 * Math.cos(t), (y0 + y1) / 2 + (y1 - y0) / 2 * Math.sin(t)]); }
+  return P(a);
+}
+export const closedShape = k => k !== 'line' && k !== 'arrow';
+function rdp(p, e) {
+  if (p.length < 3) return p; let m = 0, k = 0; const a = p[0], b = p[p.length - 1];
+  for (let i = 1; i < p.length - 1; i++) { const d = segDist(p[i][0], p[i][1], a[0], a[1], b[0], b[1]); if (d > m) { m = d; k = i; } }
+  return m > e ? [...rdp(p.slice(0, k + 1), e).slice(0, -1), ...rdp(p.slice(k), e)] : [a, b];
+}
+// يتعرف على الشكل عند تثبيت القلم في آخر الرسمة
+export function recognise(pts) {
+  const p = []; for (let i = 0; i < pts.length; i += 3) p.push([pts[i], pts[i + 1]]);
+  let len = 0; for (let i = 1; i < p.length; i++) len += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
+  if (len < 40) return null;
+  const a = p[0], b = p[p.length - 1], gap = Math.hypot(a[0] - b[0], a[1] - b[1]);
+  if (gap > len * .22) {
+    const dev = Math.max(...p.map(q => segDist(q[0], q[1], ...a, ...b)));
+    if (dev > gap * .09) return null;
+    let [x1, y1] = b; if (Math.abs(y1 - a[1]) < gap * .05) y1 = a[1]; if (Math.abs(x1 - a[0]) < gap * .05) x1 = a[0];
+    return { kind: 'line', pts: shapePts('line', ...a, x1, y1) };
+  }
+  const xs = p.map(q => q[0]), ys = p.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const dg = Math.hypot(x1 - x0, y1 - y0), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = (x1 - x0) / 2 || 1, ry = (y1 - y0) / 2 || 1;
+  const err = p.reduce((s, q) => s + Math.abs(Math.hypot((q[0] - cx) / rx, (q[1] - cy) / ry) - 1), 0) / p.length;
+  if (err < .085) return { kind: 'ellipse', z: 1, pts: shapePts('ellipse', x0, y0, x1, y1) };
+  // نبدأ من أبعد نقطة عن المركز حتى تقع البداية على زاوية
+  let k = 0, m = 0; p.forEach((q, i) => { const d = Math.hypot(q[0] - cx, q[1] - cy); if (d > m) { m = d; k = i; } });
+  const loop = [...p.slice(k), ...p.slice(0, k), p[k]], c = rdp(loop, dg * .09).slice(0, -1);
+  if (c.length === 3) return { kind: 'tri', z: 1, pts: c.flatMap(q => [...q, .5]) };
+  if (c.length === 4) {
+    const axis = c.every((q, i) => { const r = c[(i + 1) % 4], t = Math.abs(Math.atan2(r[1] - q[1], r[0] - q[0])) % (Math.PI / 2); return Math.min(t, Math.PI / 2 - t) < .24; });
+    return { kind: 'rect', z: 1, pts: axis ? shapePts('rect', x0, y0, x1, y1) : c.flatMap(q => [...q, .5]) };
+  }
+  return err < .16 ? { kind: 'ellipse', z: 1, pts: shapePts('ellipse', x0, y0, x1, y1) } : null;
+}

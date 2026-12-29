@@ -1,0 +1,147 @@
+// المكتبة: المجلدات والدفاتر والملفات.
+import * as S from './store.js';
+import * as IO from './io.js';
+import * as Sync from './sync.js';
+import { open as openNote, paperForm } from './editor.js';
+import { $, el, btn, icon, on, menu, dialog, ask, sure, toast, pref, prefs, fmtDate, fmtSize, uid } from './util.js';
+
+export const COLORS = ['#ff7a45', '#36a6ff', '#ffc933', '#ff6fa5', '#1cc8a0', '#8a63ff', '#ff5252', '#2f3f8f'];
+const PT = ['', '<circle cx="66" cy="112" r="46"/><circle cx="18" cy="130" r="30" fill="#fff" opacity=".45"/>', '<path d="M0 92q12-12 25 0t25 0 25 0 25 0v45H0z"/><path d="M0 108q12-12 25 0t25 0 25 0 25 0v30H0z" fill="#fff" opacity=".4"/>', '<path d="M-10 134 100 60v22L-10 156zM-10 100 100 26v10L-10 110z"/>', Array.from({ length: 35 }, (_, i) => `<circle cx="${8 + (i % 5) * 20}" cy="${10 + (i / 5 | 0) * 20}" r="4.500"/>`).join(''), '<path d="M50 74l9 19 21 3-15 15 4 21-19-10-19 10 4-21-15-15 21-3z"/>'];
+export function cover(cv = {}, name = '', cls = '') {
+  const c = el('div', { class: 'cover ' + cls, style: `--c:${COLORS[cv.c] || COLORS[0]}` });
+  c.innerHTML = `<svg class="pt" viewBox="0 0 100 133" preserveAspectRatio="xMidYMid slice" fill="#1f1a3d" style="fill:#1f1a3d"><g opacity=".2">${PT[cv.p] || ''}</g></svg>`;
+  if (!cls) c.append(el('div', { class: 'band' })); if (name) c.append(el('div', { class: 'lb', dir: 'auto' }, name)); return c;
+}
+const count = (n, one, two, few, many) => n === 1 ? one : n === 2 ? two : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
+let sec = prefs.sec || 'all', folder = null, q = '';
+const lib = $('#library'), grid = $('#grid');
+const inTrash = i => { for (let n = 0; i && n < 50; n++) { if (i.tr) return true; i = S.items.get(i.parent); } return false; };
+const live = () => [...S.items.values()].filter(i => !inTrash(i));
+const go = (s, f = null) => { sec = s; folder = f; q = $('#q').value = ''; if (!f) pref('sec', s); lib.classList.remove('nav'); draw(); };
+
+function list() {
+  if (q) { const k = q.toLowerCase(); return live().filter(i => i.name.toLowerCase().includes(k)); }
+  if (sec === 'trash') return [...S.items.values()].filter(i => i.tr);
+  if (sec === 'fav') return live().filter(i => i.fav);
+  if (sec === 'recent') return live().filter(i => i.t === 'note').sort((a, b) => b.o - a.o).slice(0, 24);
+  return live().filter(i => (S.items.get(i.parent) ? i.parent : null) === folder);
+}
+let dq = 0; const draw = () => { if (!dq) dq = requestAnimationFrame(() => { dq = 0; if (!lib.hidden) paint(); }); };
+export { draw };
+function paint() {
+  const L = live(), folders = L.filter(i => i.t === 'folder').sort((a, b) => a.name.localeCompare(b.name, 'ar')), F = S.items.get(folder);
+  if (folder && (!F || inTrash(F))) folder = null;
+  const nav = (id, ic, name, n) => el('button', { type: 'button', class: sec === id && !folder && !q ? 'on' : '', icon: ic, onclick: () => go(id) }, el('span', {}, name), n ? el('small', {}, n) : null);
+  $('#nav').replaceChildren(nav('all', 'book', 'كل الدفاتر', L.filter(i => i.t !== 'folder').length), nav('recent', 'clock', 'الأخيرة'), nav('fav', 'star', 'المفضلة', L.filter(i => i.fav).length), nav('trash', 'trash', 'المحذوفات', [...S.items.values()].filter(i => i.tr).length),
+    el('h3', {}, 'المجلدات', btn('folderPlus', 'مجلد جديد', newFolder)), ...folders.filter(f => !S.items.get(f.parent)).map(f => { const b = el('button', { type: 'button', class: folder === f.id ? 'on' : '', icon: 'folder', onclick: () => go('all', f.id) }, el('span', { dir: 'auto' }, f.name), el('small', {}, S.children(f.id).filter(i => !i.tr).length)); dropOn(b, f.id); return b; }));
+  $('#where').textContent = q ? 'نتائج البحث' : folder ? F.name : { all: 'كل الدفاتر', recent: 'الأخيرة', fav: 'المفضلة', trash: 'المحذوفات' }[sec];
+  const cr = []; for (let f = S.items.get(F?.parent); f; f = S.items.get(f.parent)) { const id = f.id; cr.unshift(el('button', { onclick: () => go('all', id) }, f.name), el('i', { icon: 'left' })); }
+  $('#crumbs').replaceChildren(...(folder && !q ? [el('button', { onclick: () => go('all') }, 'كل الدفاتر'), el('i', { icon: 'left' }), ...cr, el('span', {}, F.name)] : []));
+  const by = prefs.sort || 'o', items = list(); if (sec !== 'recent' || q) items.sort((a, b) => (b.t === 'folder') - (a.t === 'folder') || (by === 'name' ? a.name.localeCompare(b.name, 'ar', { numeric: true }) : (b[by] || 0) - (a[by] || 0)));
+  $('#new').hidden = $('#import').hidden = sec === 'trash' && !folder;
+  if (!items.length) grid.replaceChildren(empty()); else {
+    const old = new Map([...grid.children].filter(c => c.dataset.k).map(c => [c.dataset.k, c]));
+    const next = items.map(i => { const k = [i.id, i.name, i.fav, i.tr, i.u, i.o, i._lo, i.t === 'folder' && S.children(i.id).filter(c => !c.tr).length].join('|'), c = old.get(k) || card(i); c.dataset.k = k; return c; });
+    grid.replaceChildren(...next);
+  }
+  status();
+}
+function empty() {
+  if (q) return el('div', { id: 'empty' }, el('h2', {}, 'ما لقينا شيء بهذا الاسم'), el('p', {}, 'جرّب كلمة أقصر، أو تأكد من المحذوفات.'));
+  if (sec === 'trash') return el('div', { id: 'empty' }, el('h2', {}, 'المحذوفات فاضية'), el('p', {}, 'أي شيء تحذفه يبقى هنا إلى أن تمسحه نهائيًا.'));
+  if (sec === 'fav') return el('div', { id: 'empty' }, el('h2', {}, 'ما عندك مفضلة بعد'), el('p', {}, 'افتح خيارات أي دفتر واختر «إضافة للمفضلة».'));
+  return el('div', { id: 'empty' }, el('div', { class: 'fan' }, cover({ c: 1, p: 2 }, 'فيزياء'), cover({ c: 0, p: 1 }, 'ملاحظاتي'), cover({ c: 4, p: 5 }, 'مشاريع')), el('h2', {}, folder ? 'المجلد فاضي' : 'ابدأ أول دفتر لك'), el('p', {}, 'اكتب بالقلم على ورق جاهز، أو جيب ملف PDF واكتب فوقه.'),
+    el('div', { class: 'row' }, el('button', { class: 'main', icon: 'plus', onclick: newNote }, 'دفتر جديد'), el('button', { class: 'soft', icon: 'up', onclick: doImport }, 'استيراد ملف')));
+}
+function card(i) {
+  const c = el('div', { class: 'it' }); let face, sub;
+  if (i.t === 'folder') { const n = S.children(i.id).filter(c => !c.tr).length; face = el('div', { class: 'fold' }); const h = COLORS[i.c ?? 2]; face.innerHTML = `<svg viewBox="0 0 160 132"><path d="M8 26a12 12 0 0 1 12-12h40l14 15h66a12 12 0 0 1 12 12v72a12 12 0 0 1-12 12H20a12 12 0 0 1-12-12z" style="fill:${h}"/><path d="M8 26a12 12 0 0 1 12-12h40l14 15h66a12 12 0 0 1 12 12v72a12 12 0 0 1-12 12H20a12 12 0 0 1-12-12z" fill="#1f1a3d" opacity=".25"/><rect x="24" y="24" width="112" height="70" rx="5" fill="#fff"/><path d="M4 56a11 11 0 0 1 11-11h130a11 11 0 0 1 11 12l-5 58a12 12 0 0 1-12 11H21a12 12 0 0 1-12-11z" style="fill:${h}"/></svg>`; sub = n ? count(n, 'عنصر واحد', 'عنصران', 'عناصر', 'عنصرًا') : 'فاضي'; dropOn(c, i.id); }
+  else if (i.t === 'file') { face = el('div', { class: 'doc', icon: 'file' }, (i.name.split('.').pop() || '').slice(0, 5).toUpperCase()); sub = fmtSize(i.size); }
+  else {
+    const m = i.pages[0]; sub = `${count(i.pages.length, 'صفحة واحدة', 'صفحتان', 'صفحات', 'صفحة')}، ${fmtDate(i.o)}`;
+    if (m?.b) { const im = el('img', { alt: '' }); face = el('div', { class: 'cover pic' }, im, i.pdf && el('u', {}, 'PDF')); IO.thumb(i, m).then(d => (im.src = d)).catch(() => { im.replaceWith(el('span')); }); } else face = cover(i.cv, i.name);
+  }
+  if (i.fav) c.append(el('div', { class: 'fav' }));
+  const o = el('button', { type: 'button', class: 'open', onclick: () => openItem(i) }, face); o.setAttribute('aria-label', 'فتح ' + i.name);
+  c.append(o, el('div', { class: 'cap' }, el('div', {}, el('b', { dir: 'auto' }, i.name), el('small', {}, sub)), btn('more', 'خيارات ' + i.name, e => itemMenu(e.currentTarget, i))));
+  c.addEventListener('contextmenu', e => { e.preventDefault(); itemMenu(c, i); });
+  if (!i.tr) { c.draggable = true; c.addEventListener('dragstart', e => { e.dataTransfer.setData('text/x-daftari', i.id); e.dataTransfer.effectAllowed = 'move'; }); }
+  return c;
+}
+function dropOn(e, id) {
+  e.addEventListener('dragover', v => { if (v.dataTransfer.types.includes('text/x-daftari')) { v.preventDefault(); e.classList.add('over'); } });
+  e.addEventListener('dragleave', () => e.classList.remove('over'));
+  e.addEventListener('drop', v => { e.classList.remove('over'); const it = S.items.get(v.dataTransfer.getData('text/x-daftari')); if (it) { v.preventDefault(); v.stopPropagation(); moveTo(it, id); } });
+}
+function moveTo(it, id) { for (let f = S.items.get(id); f; f = S.items.get(f.parent)) if (f.id === it.id) return toast('ما ينفع تنقل المجلد داخل نفسه.'); it.parent = id; S.saveItem(it); toast(id ? `انتقل إلى ${S.items.get(id).name}` : 'انتقل إلى كل الدفاتر'); }
+export function openItem(i) {
+  if (i.tr) return toast('استرجعه أولًا حتى تفتحه.');
+  if (i.t === 'folder') return go('all', i.id);
+  if (i.t === 'note') { try { sessionStorage.open = i.id; } catch {} return openNote(i, () => { try { sessionStorage.removeItem('open'); } catch {} draw(); }); }
+  return showFile(i);
+}
+async function getFile(i) { const b = await S.getBlob(i.b).catch(() => null); if (!b) { toast('الملف غير موجود على هذا الجهاز.'); return; } return IO.saveFile(i.name, new Blob([b.data], { type: b.type })); }
+async function showFile(i) {
+  const r = await dialog(i.name, el('p', {}, `${fmtSize(i.size)}، أضيف ${fmtDate(i.created)}. هذا النوع ينحفظ كما هو، ولا يمكن الكتابة عليه. للكتابة فوقه احفظه من برنامجه بصيغة PDF ثم استورده.`), [{ label: 'إغلاق', value: null }, { label: 'تنزيل الملف', main: true, value: 1 }]);
+  if (r) getFile(i);
+}
+function itemMenu(a, i) {
+  if (i.tr) return menu(a, [{ icon: 'restore', label: 'استرجاع', run() { i.tr = 0; S.saveItem(i); } }, { icon: 'trash', label: 'حذف نهائي', danger: true, run: async () => { if (await sure('حذف نهائي؟', `«${i.name}» ${i.t === 'folder' ? 'وكل ما بداخله ' : ''}ينمسح من كل أجهزتك وما يمكن استرجاعه.`)) S.destroy(i); } }]);
+  menu(a, [{ icon: 'edit', label: 'تغيير الاسم', run: async () => { const n = await ask('الاسم الجديد', i.name); if (n) { i.name = n; S.saveItem(i); } } }, { icon: 'star', label: i.fav ? 'إزالة من المفضلة' : 'إضافة للمفضلة', run() { i.fav = i.fav ? 0 : 1; S.saveItem(i); } },
+    (i.t === 'folder' || (i.t === 'note' && !i.pages[0]?.b)) && { icon: 'palette', label: i.t === 'folder' ? 'اللون' : 'الغلاف', run: () => look(i) }, { icon: 'move', label: 'نقل إلى مجلد', run: () => pickFolder(i) },
+    i.t === 'note' && { icon: 'copy', label: 'نسخة ثانية', run: () => dup(i) }, i.t === 'note' && { icon: 'pdf', label: 'تصدير PDF', run: () => IO.exportPdf(i) }, i.t === 'file' && { icon: 'down', label: 'تنزيل الملف', run: () => getFile(i) }, '-',
+    { icon: 'trash', label: 'حذف', danger: true, run() { i.tr = Date.now(); S.saveItem(i); toast('انتقل إلى المحذوفات', { label: 'تراجع', run() { i.tr = 0; S.saveItem(i); } }); } }]);
+}
+async function dup(i) {
+  const pages = [], pr = {}, n = S.newItem('note', i.name + ' (نسخة)', i.parent, { cv: i.cv, pdf: i.pdf, pr });
+  for (const m of i.pages) { const p = { ...m, i: uid() }; pages.push(p); const o = await S.loadInk(m.i); if (o.length) { pr[p.i] = Date.now(); await S.put('inks', { id: p.i, u: pr[p.i], o }); } }
+  n.pages = pages; await S.saveItem(n); for (const p of Object.keys(pr)) await S.mark('p:' + p + ':' + n.id);
+}
+async function pickFolder(i) {
+  const box = el('div', { class: 'moves' }), fs = live().filter(f => f.t === 'folder' && f.id !== i.id); let done;
+  const add = (id, name, d) => box.append(el('button', { type: 'button', class: (i.parent || null) === id ? 'on' : '', icon: id ? 'folder' : 'book', style: `margin-inline-start:${d * 22}px`, onclick() { moveTo(i, id); box.closest('dialog').dispatchEvent(new Event('cancel', { cancelable: true })); } }, el('span', {}, name)));
+  add(null, 'كل الدفاتر', 0); const walk = (p, d) => fs.filter(f => (S.items.get(f.parent) ? f.parent : null) === p).forEach(f => { add(f.id, f.name, d); walk(f.id, d + 1); }); walk(null, 0);
+  if (!fs.length) box.append(el('p', {}, 'ما عندك مجلدات بعد. أنشئ واحدًا من القائمة الجانبية.')); void done;
+  dialog('نقل إلى', box, [{ label: 'إلغاء', value: null }]);
+}
+function coverForm(cv, nameOf) {
+  const box = el('div', { class: 'covers' }), draw = () => box.replaceChildren(cover(cv, nameOf() || 'دفتر جديد'), el('div', {}, el('div', { class: 'row' }, COLORS.map((h, i) => el('button', { type: 'button', class: 'dotc' + (cv.c === i ? ' on' : ''), style: `--c:${h}`, 'aria-label': 'لون الغلاف ' + (i + 1), onclick() { cv.c = i; draw(); } }))), el('div', { class: 'row pts' }, PT.map((_, i) => el('button', { type: 'button', class: cv.p === i ? 'on' : '', 'aria-label': 'نقشة ' + (i + 1), onclick() { cv.p = i; draw(); } }, cover({ c: cv.c, p: i }, '', 'mini'))))));
+  draw(); box.draw = draw; return box;
+}
+async function look(i) {
+  if (i.t === 'folder') { const b = el('div', { class: 'row' }); let c = i.c ?? 2; const d = () => b.replaceChildren(...COLORS.map((h, n) => el('button', { type: 'button', class: 'dotc' + (n === c ? ' on' : ''), style: `--c:${h}`, 'aria-label': 'لون ' + (n + 1), onclick() { c = n; d(); } }))); d(); if (await dialog('لون المجلد', b, [{ label: 'إلغاء', value: null }, { label: 'حفظ', main: true, value: 1 }])) { i.c = c; S.saveItem(i); } return; }
+  const cv = { c: 0, p: 0, ...i.cv }; if (await dialog('غلاف الدفتر', coverForm(cv, () => i.name), [{ label: 'إلغاء', value: null }, { label: 'حفظ', main: true, value: 1 }])) { i.cv = cv; S.saveItem(i); }
+}
+export async function newNote() {
+  const cv = { c: Math.floor(Math.random() * COLORS.length), p: 1 + Math.floor(Math.random() * 5) }, name = el('input', { type: 'text', id: 'newname', placeholder: 'اسم الدفتر', dir: 'auto', autocomplete: 'off' }); name.setAttribute('aria-label', 'اسم الدفتر');
+  const cf = coverForm(cv, () => name.value), pf = paperForm(prefs.paper || {}); name.oninput = () => cf.draw();
+  if (!await dialog('دفتر جديد', el('div', { class: 'paper', style: 'padding:0;gap:18px' }, name, cf, pf), [{ label: 'إلغاء', value: null }, { label: 'إنشاء', main: true, value: 1 }])) return;
+  pref('paper', pf.val); const { t, c, w, h } = pf.val, it = S.newItem('note', name.value.trim() || 'دفتر ' + fmtDate(Date.now()), folder, { cv, pages: [{ i: uid(), w, h, t, c }], pr: {} });
+  await S.saveItem(it); openItem(it);
+}
+async function newFolder() { const n = await ask('مجلد جديد', '', 'إنشاء'); if (n) { await S.saveItem(S.newItem('folder', n, folder, { c: Math.floor(Math.random() * COLORS.length) })); } }
+async function take(files) { const m = await IO.importFiles(files, folder); if (m.length === 1 && m[0].t === 'note') openItem(m[0]); else if (m.length) toast(`انضاف ${m.length} من الملفات`); }
+async function doImport() { const f = await IO.pick(''); if (f.length) take(f); }
+
+function status() {
+  const s = Sync.state, map = { local: ['device', 'محفوظ على هذا الجهاز'], sync: ['cloud', 'أحفظ نسخة في السحابة…'], ok: ['cloud', 'محفوظ على الجهاز والسحابة'], wait: ['cloudOff', 'محفوظ على الجهاز، السحابة بالانتظار'], full: ['cloudOff', 'السحابة امتلأت'] }[s.mode], b = $('#status');
+  b.innerHTML = icon(map[0]); b.append(el('span', {}, map[1]));
+}
+async function storage() {
+  const e = await navigator.storage?.estimate?.().catch(() => null), lo = []; for (const i of live()) if (i.t !== 'folder' && await Sync.localOnly(i)) lo.push(i.name);
+  const body = el('div', { class: 'paper' }, el('p', {}, { local: 'كل شغلك محفوظ داخل هذا الجهاز فقط. خذ نسخة احتياطية كل فترة.', sync: 'أحفظ نسخة في السحابة الآن.', ok: 'شغلك محفوظ على الجهاز، ومعه نسخة سحابية تظهر على أجهزتك الثانية.' }[Sync.state.mode] || Sync.state.note), e?.usage ? el('p', {}, `المستخدم على الجهاز: ${fmtSize(e.usage)}${e.quota ? ` من ${fmtSize(e.quota)} يسمح بها المتصفح` : ''}`) : null,
+    lo.length ? el('p', {}, 'على هذا الجهاز فقط، لأن حجمها أو نوعها لا يدخل السحابة: ' + lo.join('، ')) : null,
+    el('div', { class: 'row' }, el('button', { type: 'button', class: 'soft', icon: 'zip', onclick() { body.closest('dialog').dispatchEvent(new Event('cancel', { cancelable: true })); IO.backup(); } }, 'نسخة احتياطية كاملة'), el('button', { type: 'button', class: 'soft', icon: 'restore', async onclick() { const [f] = await IO.pick('.zip,application/zip', false); if (f) { body.closest('dialog')?.dispatchEvent(new Event('cancel', { cancelable: true })); IO.restore(f); } } }, 'استرجاع نسخة')));
+  dialog('الحفظ والمساحة', body, [{ label: 'تم', main: true, value: 1 }]);
+}
+export function init() {
+  $('#new').innerHTML = icon('plus'); $('#new').append(el('span', {}, 'دفتر جديد')); $('#import').innerHTML = icon('up') + '<span>استيراد</span>'; $('#sort').innerHTML = icon('sort'); $('#burger').innerHTML = icon('menu'); $('#find i').innerHTML = icon('search');
+  $('#new').onclick = newNote; $('#import').onclick = doImport; $('#status').onclick = storage; $('#burger').onclick = () => lib.classList.toggle('nav'); $('#shade').onclick = () => lib.classList.remove('nav');
+  $('#q').oninput = e => { q = e.target.value.trim(); draw(); };
+  $('#sort').onclick = e => menu(e.currentTarget, [['o', 'آخر استخدام'], ['created', 'تاريخ الإنشاء'], ['name', 'الاسم']].map(([k, n]) => ({ icon: k === 'name' ? 'text' : 'clock', label: n, on: (prefs.sort || 'o') === k, run() { pref('sort', k); draw(); } })));
+  on('items', draw); on('sync', () => !lib.hidden && status()); on('full', () => toast('مساحة الجهاز امتلأت. احذف ملفات لا تحتاجها أو خذ نسخة احتياطية.'));
+  let dn = 0; const hasF = e => e.dataTransfer?.types.includes('Files');
+  addEventListener('dragenter', e => { if (hasF(e)) { dn++; $('#drop').hidden = false; } }); addEventListener('dragleave', e => { if (hasF(e) && --dn <= 0) { dn = 0; $('#drop').hidden = true; } });
+  addEventListener('dragover', e => hasF(e) && e.preventDefault()); addEventListener('drop', e => { if (!hasF(e)) return; e.preventDefault(); dn = 0; $('#drop').hidden = true; if (lib.hidden) toast('ارجع للدفاتر ثم أفلت الملف هناك.'); else take([...e.dataTransfer.files]); });
+  draw();
+}
