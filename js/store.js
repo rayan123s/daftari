@@ -107,7 +107,7 @@ export async function destroy(it) {
   items.delete(it.id);
   await del('items', it.id);
   await dropBlobs(mine);
-  for (const p of it.pages || []) { await del('inks', p.i); await del('thumbs', p.i); await del('dirty', 'p:' + p.i + ':' + it.id); if (it.pr?.[p.i]) await mark('x:p:' + p.i); }
+  for (const p of it.pages || []) { await del('inks', p.i); await del('thumbs', p.i); await del('thumbs', 'ar:' + p.i); await del('dirty', 'p:' + p.i + ':' + it.id); if (it.pr?.[p.i]) await mark('x:p:' + p.i); }
   await del('dirty', 'i:' + it.id);
   await mark('x:i:' + it.id);
   emit('items');

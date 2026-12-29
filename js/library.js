@@ -15,7 +15,7 @@ export function cover(cv = {}, name = '', cls = '') {
   if (name && cls) c.append(el('div', { class: 'lb', dir: 'auto' }, name)); return c;
 }
 const count = (n, one, two, few, many) => n === 1 ? one : n === 2 ? two : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
-const VERSION = 6;
+const VERSION = 7;
 let sec = prefs.sec || 'all', folder = null, q = '', deck = null;
 const DOC = new Set(['note', 'folder', 'file']);
 const lib = $('#library'), grid = $('#grid');
@@ -145,7 +145,7 @@ function status() {
 async function update() {
   try { const r = await fetch(new URL('../sw.js', import.meta.url) + '?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw 0; } catch { return toast('التحديث يحتاج إنترنت. اتصل ثم جرّب مرة ثانية.'); }
   for (const r of await navigator.serviceWorker?.getRegistrations() || []) await r.unregister();
-  for (const k of await caches.keys()) await caches.delete(k); location.reload();
+  for (const k of await caches.keys()) if (k !== 'daftari-tr') await caches.delete(k); location.reload();
 }
 async function storage() {
   const e = await navigator.storage?.estimate?.().catch(() => null), lo = []; for (const i of live()) if (i.t !== 'folder' && await Sync.localOnly(i)) lo.push(i.name);

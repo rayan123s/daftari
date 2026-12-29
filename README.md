@@ -10,3 +10,5 @@
 - مهام بمواعيد (`js/tasks.js`)
 - ملصقات وعناصر محفوظة (`js/stickers.js`)
 - شريط إخفاء، وعناوين للصفحات، وبحث داخل الدفتر (`js/editor.js`)
+- صوت ومقاطع فيديو على الصفحة (`js/audio.js`، `js/editor.js`)
+- ترجمة من الإنجليزية إلى العربية داخل الجهاز وبدون إنترنت: `js/translate.js` المحرك، `js/reader.js` قراءة النص من PDF والصور، `js/terms.js` المصطلحات، `js/trans.js` الواجهة. المكتبات والتراخيص في `vendor/tr/README.md` و`vendor/ocr/README.md`.

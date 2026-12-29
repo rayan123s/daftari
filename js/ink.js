@@ -60,7 +60,7 @@ const pathOf = o => { const c = C(o); return c.path ||= new Path2D(svgOf(o)); };
 export function bbox(o) {
   const c = C(o); if (c.bb) return c.bb;
   if (o.k === 'i' || o.k === 'm' || o.k === 's') return c.bb = [o.x, o.y, o.x + o.w, o.y + o.h];
-  if (o.k === 't') return c.bb = [o.x, o.y, o.x + o.w, o.y + textLayout(o).h];
+  if (o.k === 't') { const q = o.bg ? 6 : 0; return c.bb = [o.x - q, o.y - q / 3, o.x + o.w + q, o.y + textLayout(o).h + q / 3]; }
   const p = points(o); let a = 1e9, b = 1e9, d = -1e9, e = -1e9;
   for (let i = 0; i < p.length; i += 3) { a = Math.min(a, p[i]); b = Math.min(b, p[i + 1]); d = Math.max(d, p[i]); e = Math.max(e, p[i + 1]); }
   const m = o.w * (o.k === 'r' ? 1.6 : 1) + 1;
@@ -140,7 +140,7 @@ export function drawObj(ctx, o, dark, img, svgPath) {
   if (o.k === 's') return drawMedia(ctx, o, img);
   const col = showColor(o.c, dark);
   if (o.k === 't') {
-    ctx.save(); ctx.font = `${o.fs}px ${FONT}`; ctx.fillStyle = col; ctx.textBaseline = 'alphabetic';
+    ctx.save(); if (o.bg) { ctx.fillStyle = o.bg; ctx.beginPath(); ctx.roundRect(o.x - 6, o.y - 2, o.w + 12, textLayout(o).h + 4, 5); ctx.fill(); } ctx.font = `${o.fs}px ${FONT}`; ctx.fillStyle = col; ctx.textBaseline = 'alphabetic';
     textLayout(o).lines.forEach(([s, rtl], i) => { ctx.direction = rtl ? 'rtl' : 'ltr'; ctx.textAlign = rtl ? 'right' : 'left'; ctx.fillText(s.trimEnd(), rtl ? o.x + o.w : o.x, o.y + o.fs * (1.5 * i + 1.1)); });
     ctx.restore(); return;
   }

@@ -4,6 +4,7 @@ import * as K from './ink.js';
 import * as IO from './io.js';
 import { pull } from './sync.js';
 import * as A from './audio.js';
+import * as Tr from './trans.js';
 import * as St from './stickers.js';
 import { fromInk } from './cards.js';
 import { add as addTask } from './tasks.js';
@@ -25,14 +26,14 @@ const conf = () => T[T.tool];
 
 // ——— فتح وإغلاق ———
 export async function open(it, close) {
-  closeVid(); onClose = close; note = it; session++; undo = []; redo = []; sel = null; T.tool === 'x' && (T.tool = 'f');
+  closeVid(); onClose = close; note = it; session++; undo = []; redo = []; sel = null; (T.tool === 'x' || T.tool === 'g') && (T.tool = 'f'); Tr.reset();
   root.hidden = false; $('#library').hidden = true; $('#title').textContent = it.name; $('#panel').hidden = true; $('#pagesbtn').classList.remove('on');
   it.o = Date.now(); S.saveItem(it, false);
-  layout(true); measure(); goTo(it._lp || 0, true); drawTray(); btns();
+  layout(true); drawTray(); measure(); goTo(it._lp || 0, true); btns();
 }
 export async function close() {
   if (!note) return;
-  commitText(); closeVid(); A.closePlayer(); await A.stop(); const dead = deadMedia(); await flush(); if (dead.length) S.dropBlobs(dead).catch(console.warn); for (const p of pages) dropBg(p);
+  commitText(); closeVid(); Tr.reset(); A.closePlayer(); await A.stop(); const dead = deadMedia(); await flush(); if (dead.length) S.dropBlobs(dead).catch(console.warn); for (const p of pages) dropBg(p);
   const done = onClose; note = null; pages = []; root.hidden = true; $('#library').hidden = false; done?.();
 }
 export const current = () => note;
@@ -87,7 +88,7 @@ function render() {
   sg.setTransform(1, 0, 0, 1, 0, 0); sg.clearRect(0, 0, scene.width, scene.height); worldT(sg, MX * vw, MY * vh);
   const r = vis(MX, MY);
   for (const p of pages) if (inView(p, r)) { need(p); drawPage(sg, p, [r[0] - p.x, r[1] - p.y, r[2] - p.x, r[3] - p.y]); }
-  bgQueue(); chrome(); trim();
+  bgQueue(); chrome(); trim(); Tr.seen();
 }
 const worldT = (g, ox = 0, oy = 0, v = view) => g.setTransform(v.s * dpr, 0, 0, v.s * dpr, (v.x + ox) * dpr, (v.y + oy) * dpr);
 const isDark = p => p.m.c === 'dark' && !p.m.b;
@@ -97,8 +98,10 @@ function drawPage(g, p, c) {
   K.drawPaper(g, m);
   if (p.bg) g.drawImage(p.bg, 0, 0, m.w, m.h);
   if (p.rg && p.rgs === base.s) g.drawImage(p.rg, ...p.rgr);
+  const im = Tr.showing() && p.objs?.some(o => o.k === 'i'); if (!im) Tr.draw(g, p);
   const d = isDark(p);
   if (p.objs) for (const o of p.objs) if (!hidden?.has(o.i) && K.hitBB(K.bbox(o), c)) { const f = A.ghost(o); if (f) { g.save(); g.globalAlpha = .14; } K.drawObj(g, o, d, id => IO.image(id, () => later())); if (f) g.restore(); }
+  if (im) Tr.draw(g, p);
   g.restore();
 }
 let laterT; const later = () => { clearTimeout(laterT); laterT = setTimeout(render, 30); };
@@ -141,7 +144,7 @@ function chrome() {
   if (note._lp !== i) { note._lp = i; clearTimeout(chrome.t); const n = note; chrome.t = setTimeout(() => S.saveItem(n, false), 1500); }
   $('#pageno').textContent = `${i + 1} / ${pages.length}`; $('#zoom').textContent = Math.round(view.s / fitS() * 100) + '%';
   const l = pages[pages.length - 1], b = $('#addpage'); b.style.transform = `translate(-50%,0) translate(${view.x}px,${(l.y + l.m.h) * view.s + view.y + 18}px)`;
-  if (editing) placeText(); if (sel) placeBar(); if (vid) placeVid();
+  Tr.turned(); if (editing) placeText(); if (sel) placeBar(); if (vid) placeVid();
 }
 
 // ——— الطبقة الحيّة ———
@@ -261,13 +264,13 @@ function start(e, x, y) {
   const p = pageAt(wx, wy); if (!p || !p.objs) return;
   const lx = wx - p.x, ly = wy - p.y, pr = e.pointerType === 'pen' ? e.pressure : .5, ctx = { id: e.pointerId, p, type: e.pointerType };
   // لمسة على صوت أو مقطع تشغّله، ولو تحرك القلم نكمل كتابة عادية
-  const md = t !== 'l' && t !== 'e' && mediaAt(p, lx, ly);
+  const md = t !== 'l' && t !== 'e' && t !== 'g' && mediaAt(p, lx, ly);
   if (md) { cur = { ...ctx, move(a, b, q, ev) { if (Math.hypot(a - lx, b - ly) < 6 / view.s) return; begin(t, ctx, lx, ly, pr); cur.move(a, b, q, ev); }, end: () => hit(md) }; return; }
   begin(t, ctx, lx, ly, pr); ov();
 }
 function begin(t, ctx, lx, ly, pr) {
   const p = ctx.p;
-  if (isPen(t)) ink(ctx, t, lx, ly, pr); else if (t === 'e') erase(ctx, lx, ly); else if (t === 'sh') shape(ctx, lx, ly); else if (t === 'l') lasso(ctx, lx, ly); else if (t === 'm') tape(ctx, lx, ly);
+  if (isPen(t)) ink(ctx, t, lx, ly, pr); else if (t === 'e') erase(ctx, lx, ly); else if (t === 'sh') shape(ctx, lx, ly); else if (t === 'l') lasso(ctx, lx, ly); else if (t === 'm') tape(ctx, lx, ly); else if (t === 'g') area(ctx, lx, ly);
   else if (t === 't') { cur = { ...ctx, move() {}, end() { const o = [...p.objs].reverse().find(o => o.k === 't' && K.hits(o, lx, ly, 6)); text(p, o, lx, ly); } }; }
 }
 function cancel() { if (cur) { clearTimeout(cur.hold); cur.cancel?.(); cur = null; overlay(); } }
@@ -334,8 +337,16 @@ function tape(ctx, x, y) {
   cur = { ...ctx, move(a, b) { if (!o && Math.hypot(a - x, b - y) < 5 / view.s) return; let h = b - y, y0 = y; if (Math.abs(h) < 16) { h = 24; y0 = y - 12; } o = { k: 'm', c, x: Math.min(x, a), y: Math.min(y0, y0 + h), w: Math.abs(a - x), h: Math.abs(h) }; },
     draw(g) { if (o) { g.globalAlpha = .75; K.drawObj(g, o, isDark(p)); } }, end() { if (o && o.w > 6) add(p, { ...o, i: uid() }); else if (hit) toggleTape(p, hit); } };
 }
+// أداة الترجمة: لمسة لكلمة، أو سحب مربع حول جزء
+function area(ctx, x, y) {
+  const p = ctx.p; let r = null;
+  cur = { ...ctx, move(a, b) { if (r || Math.hypot(a - x, b - y) > 7 / view.s) r = [Math.min(x, a), Math.min(y, b), Math.max(x, a), Math.max(y, b)]; },
+    draw(g) { if (!r) return; g.fillStyle = '#2f5d5022'; g.strokeStyle = '#2f5d50'; g.lineWidth = 2 / view.s; g.beginPath(); g.roundRect(r[0], r[1], r[2] - r[0], r[3] - r[1], 5); g.fill(); g.stroke(); },
+    end() { r ? Tr.region(p, r) : Tr.tap(p, x, y); } };
+}
 function tapObj(x, y) {
   const [wx, wy] = world(x, y), p = pageAt(wx, wy); if (!p?.objs) return false; const lx = wx - p.x, ly = wy - p.y;
+  if (T.tool === 'g') { Tr.tap(p, lx, ly); return true; }
   if (A.playing()) { const o = [...p.objs].reverse().find(o => o.r && K.hits(o, lx, ly, 10 / view.s)); if (o && A.tap(o)) return true; }
   const s = mediaAt(p, lx, ly), t = tapeAt(p, lx, ly); if (s && !(t && p.objs.indexOf(t) > p.objs.indexOf(s) && !t.o)) { hit(s); return true; }
   if (t) toggleTape(p, t); return !!t;
@@ -433,7 +444,7 @@ function placeBar(fresh) {
     const rm = () => { const l = p.objs.filter(o => !ids.has(o.i)), bb = sel.bb; clearSel(); commit(p, l, bb); };
     const color = c => { const n = p.objs.map(o => ids.has(o.i) && o.c ? { ...o, c, i: o.i } : o); commit(p, n); select(p, n.filter(o => ids.has(o.i))); };
     const only = sel.list.length === 1 ? sel.list[0] : null;
-    b = el('div', { class: 'selbar' }, only?.k === 's' && named(btn('play', 'تشغيل', () => { clearSel(); hit(only); }), 'تشغيل'), only?.k === 's' && !only.vid && btn('edit', 'تسمية', () => renameMedia(p, only)), only?.k === 't' && btn('edit', 'تعديل', () => { clearSel(); text(p, only); }), !only?.vid && btn('palette', 'اللون', e => pop(e.currentTarget, el('div', { class: 'sw' }, PALETTE.map(c => el('button', { class: 'dotc', style: `--c:${c}`, 'aria-label': c, onclick: () => color(c) }))))),
+    b = el('div', { class: 'selbar' }, only?.k === 's' && named(btn('play', 'تشغيل', () => { clearSel(); hit(only); }), 'تشغيل'), only?.k === 's' && !only.vid && btn('edit', 'تسمية', () => renameMedia(p, only)), only?.k === 't' && btn('edit', 'تعديل', () => { clearSel(); text(p, only); }), only && (only.k === 'i' || (only.k === 't' && /[A-Za-z]{2}/.test(only.v))) && named(btn('translate', 'ترجمة', () => { const bb = sel.bb; clearSel(); Tr.region(p, bb); }), 'ترجم'), !only?.vid && btn('palette', 'اللون', e => pop(e.currentTarget, el('div', { class: 'sw' }, PALETTE.map(c => el('button', { class: 'dotc', style: `--c:${c}`, 'aria-label': c, onclick: () => color(c) }))))),
       btn('copy', 'نسخ', () => { copy(); toast('انتسخ. المس أي مكان فاضي بأداة التحديد للصقه.'); clearSel(); }), btn('plus', 'تكرار', dup), named(btn('cards', 'بطاقة مراجعة', () => { const { list, bb } = sel; clearSel(); fromInk(snap(list, bb)); }), 'بطاقة'), named(btn('sticker', 'حفظ كعنصر', () => saveEl()), 'عنصر'), btn('cut', 'قص', () => { copy(); rm(); }), btn('trash', 'حذف', rm));
     stage.append(b);
   }
@@ -493,7 +504,8 @@ async function delPage(i) {
 function movePage(i, d) { const j = i + d; if (j < 0 || j >= pages.length) return; [pages[i], pages[j]] = [pages[j], pages[i]]; changed(); }
 $('#addpage').onclick = () => { insertPage(pages.length); goTo(pages.length - 1); };
 
-function panel(show) { const p = $('#panel'); p.hidden = !show; root.classList.toggle('paneled', !!show); $('#pagesbtn').classList.toggle('on', !!show); const near = Math.abs(view.s / fitS() - 1) < .05, i = note._lp || 0; measure(); if (near) goTo(i, true); else { view.x = vw / 2; bound(); settle(0); } if (show) thumbs(); }
+function panel(show) { const p = $('#panel'); p.hidden = !show; root.classList.toggle('paneled', !!show); $('#pagesbtn').classList.toggle('on', !!show); refit(); if (show) thumbs(); }
+function refit() { if (!note) return; const near = Math.abs(view.s / fitS() - 1) < .05, i = note._lp || 0; measure(); if (near) goTo(i, true); else { view.x = vw / 2; bound(); settle(0); } }
 let io;
 function thumbs() {
   io?.disconnect(); const box = $('#thumbs'); const keep = new Map([...box.children].map(c => [c.dataset.i, $('img', c)?.src]));
@@ -536,9 +548,9 @@ function drawTray() {
   const c = conf(), cols = T.tool === 'h' ? HL : prefs.colors || PALETTE;
   root.classList.toggle('low', T.place === 'bottom');
   tray.replaceChildren(...[el('div', { class: 'pens' }, ['f', 'b', 'r', 'p', 'h', 'e'].map(penB)),
-    el('div', { class: 'tools' }, tl('l', 'lasso', 'تحديد'), tl('sh', T.tool === 'sh' ? { line: 'line', arrow: 'arrow', rect: 'rect', ellipse: 'ellipse', tri: 'tri' }[T.sh.k] : 'shapes', 'أشكال'), tl('t', 'text', 'نص'), tl('m', 'tape', 'شريط إخفاء'), btn('image', 'صورة', async () => insertImages(await IO.pick('image/*'))), btn('sound', 'صوت أو مقطع', e => mediaMenu(e.currentTarget)), btn('sticker', 'ملصقات وعناصر', e => { commitText(); St.open(e.currentTarget, insertBlob, insertObjs); }), tl('x', 'laser', 'مؤشر ليزر')),
+    el('div', { class: 'tools' }, tl('l', 'lasso', 'تحديد'), tl('sh', T.tool === 'sh' ? { line: 'line', arrow: 'arrow', rect: 'rect', ellipse: 'ellipse', tri: 'tri' }[T.sh.k] : 'shapes', 'أشكال'), tl('t', 'text', 'نص'), tl('m', 'tape', 'شريط إخفاء'), tl('g', 'translate', 'ترجمة'), btn('image', 'صورة', async () => insertImages(await IO.pick('image/*'))), btn('sound', 'صوت أو مقطع', e => mediaMenu(e.currentTarget)), btn('sticker', 'ملصقات وعناصر', e => { commitText(); St.open(e.currentTarget, insertBlob, insertObjs); }), tl('x', 'laser', 'مؤشر ليزر')),
     c?.c ? el('div', { class: 'cols' }, cols.slice(0, 8).map(h => el('button', { type: 'button', class: 'dotc' + (c.c === h ? ' on' : ''), style: `--c:${h}`, 'aria-label': 'لون ' + h, onclick() { c.c = h; saveT(); drawTray(); } })), more()) : T.tool === 'e' ? el('div', { class: 'cols txt' }, seg([['part', 'جزئية'], ['all', 'الخط كامل']], T.e.m, v => { T.e.m = v; saveT(); drawTray(); })) : null].filter(Boolean));
-  dot();
+  dot(); if ($('#trbar').hidden === (T.tool === 'g')) { Tr.bar(T.tool === 'g'); const r = stage.getBoundingClientRect(), d = r.top - topY; if (r.width && vw > 1) { measure(); if (d && view.y < topPad()) view.y -= d; bound(); settle(0); } }
 }
 const more = () => { const c = conf(), i = el('input', { type: 'color', value: c.c, id: 'pickcolor', onchange() { c.c = i.value; if (T.tool !== 'h') { const l = [...(prefs.colors || PALETTE)]; if (!l.includes(i.value)) { l.splice(7, 1, i.value); pref('colors', l); } } saveT(); drawTray(); } }); i.setAttribute('aria-label', 'لون مخصص'); return el('label', { class: 'dotc any' + ([...(prefs.colors || PALETTE), ...HL].includes(c.c) ? '' : ' on'), title: 'لون مخصص' }, i); };
 const seg = (opts, v, f) => el('div', { class: 'seg' }, opts.map(([k, n]) => el('button', { type: 'button', class: k === v ? 'on' : '', onclick: () => f(k) }, n)));
@@ -596,6 +608,16 @@ async function find() {
   dialog('بحث في الدفتر', el('div', { class: 'form' }, i, out), [{ label: 'إغلاق', value: null }]);
 }
 $('#findbtn').onclick = find; $('#mic').onclick = () => A.press(note);
+$('#orig').onclick = () => Tr.togglePage();
+Tr.setHost({ need, render: () => note && render(), pages: () => pages, page: () => pages[note?._lp || 0], refit,
+  visible: () => { if (!note) return []; const r = vis(0, 0), m = pages[note._lp || 0]; return pages.filter(p => inView(p, r)).sort((a, b) => (b === m) - (a === m)); },
+  screen: (p, x, y) => { const r = stage.getBoundingClientRect(), a = (x + p.x) * view.s + view.x + r.left, b = (y + p.y) * view.s + view.y + r.top; return { left: a, width: 0, top: b - 14, bottom: b + 14 }; },
+  rect: (p, q) => { const r = stage.getBoundingClientRect(), y0 = (q[1] + p.y) * view.s + view.y + r.top, y1 = (q[3] + p.y) * view.s + view.y + r.top; return { left: (q[0] + p.x) * view.s + view.x + r.left, width: (q[2] - q[0]) * view.s, top: clamp(y0, r.top, innerHeight - 60), bottom: clamp(y1, r.top + 20, innerHeight - 20) }; },
+  show: (p, q) => { view.y = vh * .3 - (p.y + q[1]) * view.s; bound(); settle(0); },
+  async stick(p, v, q) {
+    let x, y, w; if (p) { w = clamp(q[2] - q[0], 160, p.m.w - 24); x = clamp(q[2] - w, 12, p.m.w - w - 12); y = q[3] + 6; } else { const h = await here(); p = h[0]; w = Math.min(320, p.m.w - 40); x = clamp(h[1] - w / 2, 12, p.m.w - w - 12); y = h[2]; }
+    if (!p.objs) await need(p); const o = { i: uid(), k: 't', x, y, w, fs: 13, c: '#1f4a3f', bg: '#fdf1c7', v }, h = K.textLayout(o).h; o.y = clamp(y, 4, Math.max(4, p.m.h - h - 4)); add(p, o); render(); setTool('l'); select(p, [o]); toast('انحطت على الصفحة. اسحبها للمكان اللي تبيه.');
+  } });
 A.setHost({ place: (r, n) => note && putMedia({ b: r.i, d: r.d, n }, false), refresh: () => note && render(), crossed: (id, a, b) => { const lo = Math.min(a, b), hi = Math.max(a, b); return pages.some(p => p.objs?.some(o => o.r === id && o.a > lo && o.a <= hi)); } });
 
 addEventListener('keydown', e => {
