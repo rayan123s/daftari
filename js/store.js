@@ -90,8 +90,8 @@ export function getBlob(id) {
 
 export const blobsOf = async it => {
   const s = new Set(); if (it.b) s.add(it.b);
-  for (const r of it.rec || []) s.add(r.i); for (const c of it.cards || []) for (const b of [c.qb, c.ab]) if (b) s.add(b); for (const o of it.objs || []) if (o.b) s.add(o.b);
-  for (const p of it.pages || []) { if (p.b) s.add(p.b); if (it.pr?.[p.i]) for (const o of await loadInk(p.i)) if (o.b) s.add(o.b); }
+  for (const r of it.rec || []) s.add(r.i); for (const c of it.cards || []) for (const b of [c.qb, c.ab]) if (b) s.add(b); for (const o of it.objs || []) { if (o.b) s.add(o.b); if (o.pb) s.add(o.pb); }
+  for (const p of it.pages || []) { if (p.b) s.add(p.b); if (it.pr?.[p.i]) for (const o of await loadInk(p.i)) { if (o.b) s.add(o.b); if (o.pb) s.add(o.pb); } }
   return s;
 };
 export const children = id => [...items.values()].filter(i => i.parent === id);

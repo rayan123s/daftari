@@ -59,7 +59,7 @@ const pathOf = o => { const c = C(o); return c.path ||= new Path2D(svgOf(o)); };
 
 export function bbox(o) {
   const c = C(o); if (c.bb) return c.bb;
-  if (o.k === 'i' || o.k === 'm') return c.bb = [o.x, o.y, o.x + o.w, o.y + o.h];
+  if (o.k === 'i' || o.k === 'm' || o.k === 's') return c.bb = [o.x, o.y, o.x + o.w, o.y + o.h];
   if (o.k === 't') return c.bb = [o.x, o.y, o.x + o.w, o.y + textLayout(o).h];
   const p = points(o); let a = 1e9, b = 1e9, d = -1e9, e = -1e9;
   for (let i = 0; i < p.length; i += 3) { a = Math.min(a, p[i]); b = Math.min(b, p[i + 1]); d = Math.max(d, p[i]); e = Math.max(e, p[i + 1]); }
@@ -105,6 +105,30 @@ function pencilFill(ctx, color) {
   }
   return grain[color];
 }
+// العناصر المربعة: صورة، نص، شريط، صوت أو مقطع
+export const isBox = o => o.k === 'i' || o.k === 't' || o.k === 'm' || o.k === 's';
+export const clock = ms => { const s = Math.max(0, Math.round(ms / 1000)), h = s / 3600 | 0; return (h ? h + ':' : '') + String((s / 60 | 0) % 60).padStart(h ? 2 : 1, '0') + ':' + String(s % 60).padStart(2, '0'); };
+export const media = { on: null };               // الصوت الشغال الآن، حتى يظهر عليه زر الإيقاف
+const rr = (g, x, y, w, h, r) => { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); };
+function drawMedia(g, o, img) {
+  g.save(); g.translate(o.x, o.y);
+  const knob = (x, y, r, bg, fg) => {
+    g.fillStyle = bg; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.fillStyle = fg; g.beginPath();
+    if (media.on === o.b) { g.rect(x - r * .36, y - r * .42, r * .25, r * .84); g.rect(x + r * .11, y - r * .42, r * .25, r * .84); } else { g.moveTo(x - r * .3, y - r * .46); g.lineTo(x + r * .5, y); g.lineTo(x - r * .3, y + r * .46); g.closePath(); }
+    g.fill();
+  };
+  if (o.vid) {
+    const u = Math.min(o.w, o.h) / 160, im = o.pb && img?.(o.pb); g.save(); rr(g, 0, 0, o.w, o.h, 10 * u); g.clip(); g.fillStyle = '#2a1a12'; g.fillRect(0, 0, o.w, o.h); if (im) g.drawImage(im, 0, 0, o.w, o.h); g.restore();
+    knob(o.w / 2, o.h / 2, 26 * u, '#fffaf2f0', '#9c3d2c');
+    if (o.d) { g.font = `600 ${13 * u}px ${FONT}`; const t = clock(o.d), w = g.measureText(t).width + 14 * u; g.fillStyle = '#000000a6'; rr(g, 8 * u, o.h - 30 * u, w, 22 * u, 6 * u); g.fill(); g.fillStyle = '#fff'; g.direction = 'ltr'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(t, 15 * u, o.h - 18.5 * u); }
+  } else {
+    const u = o.h / 56, W = o.w / u; g.scale(u, u); g.fillStyle = '#fff6e8'; g.strokeStyle = o.c; g.lineWidth = 1.5; rr(g, .75, .75, W - 1.5, 54.5, 14); g.fill(); g.stroke();
+    knob(W - 29, 28, 19, o.c, '#fff'); g.textAlign = 'right'; g.direction = 'rtl'; g.textBaseline = 'alphabetic';
+    g.fillStyle = '#3b2016'; g.font = `600 14px ${FONT}`; let n = o.n || 'صوت'; const max = W - 74; if (g.measureText(n).width > max) { while (n && g.measureText(n + '…').width > max) n = n.slice(0, -1); n += '…'; } g.fillText(n, W - 58, 25);
+    g.fillStyle = '#7d5f4d'; g.font = `400 12px ${FONT}`; g.fillText(media.on === o.b ? 'يشتغل الآن' : o.d ? clock(o.d) : 'اضغط للتشغيل', W - 58, 44);
+  }
+  g.restore();
+}
 export const showColor = (c, dark) => dark && c === INK ? '#ffffff' : c;
 export function drawObj(ctx, o, dark, img, svgPath) {
   if (o.k === 'i') {
@@ -113,6 +137,7 @@ export function drawObj(ctx, o, dark, img, svgPath) {
     else { ctx.fillStyle = '#8882'; ctx.fillRect(o.x, o.y, o.w, o.h); }
     return;
   }
+  if (o.k === 's') return drawMedia(ctx, o, img);
   const col = showColor(o.c, dark);
   if (o.k === 't') {
     ctx.save(); ctx.font = `${o.fs}px ${FONT}`; ctx.fillStyle = col; ctx.textBaseline = 'alphabetic';
@@ -188,7 +213,7 @@ export const segDist = (px, py, ax, ay, bx, by) => {
 };
 export function hits(o, x, y, r) {
   const b = bbox(o); if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return false;
-  if (o.k === 'i' || o.k === 't' || o.k === 'm') return true;
+  if (isBox(o)) return true;
   const p = points(o), R = r + o.w / 2, N = p.length;
   if (N === 3) return Math.hypot(p[0] - x, p[1] - y) < R;
   for (let i = 3; i < N; i += 3) if (segDist(x, y, p[i - 3], p[i - 2], p[i], p[i + 1]) < R) return true;
@@ -211,7 +236,7 @@ export function split(o, x, y, r) {
 }
 export function transform(o, s, ox, oy, dx, dy, keepId = true) {
   const id = keepId ? o.i : uid(), X = v => ox + (v - ox) * s + dx, Y = v => oy + (v - oy) * s + dy;
-  if (o.k === 'i' || o.k === 'm') return { ...o, i: id, x: X(o.x), y: Y(o.y), w: o.w * s, h: o.h * s };
+  if (o.k === 'i' || o.k === 'm' || o.k === 's') return { ...o, i: id, x: X(o.x), y: Y(o.y), w: o.w * s, h: o.h * s };
   if (o.k === 't') return { ...o, i: id, x: X(o.x), y: Y(o.y), w: o.w * s, fs: o.fs * s };
   const p = points(o), q = new Array(p.length);
   for (let i = 0; i < p.length; i += 3) { q[i] = X(p[i]); q[i + 1] = Y(p[i + 1]); q[i + 2] = p[i + 2]; }
@@ -223,7 +248,7 @@ export function inPoly(x, y, poly) {
   return c;
 }
 export function lassoed(o, poly) {
-  if (o.k === 'i' || o.k === 't' || o.k === 'm') { const b = bbox(o); return inPoly((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, poly); }
+  if (isBox(o)) { const b = bbox(o); return inPoly((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, poly); }
   const p = points(o); let n = 0, t = 0; const st = 3 * Math.max(1, Math.floor(p.length / 90));
   for (let i = 0; i < p.length; i += st) { t++; if (inPoly(p[i], p[i + 1], poly)) n++; }
   return n / t > .55;

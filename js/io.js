@@ -55,7 +55,7 @@ export async function pageCanvas(m, objs, width) {
   const s = width / m.w, c = document.createElement('canvas'); c.width = Math.round(width); c.height = Math.round(m.h * s);
   const g = c.getContext('2d'); g.scale(s, s); K.drawPaper(g, m);
   if (m.b) { const b = await renderBg(m, s).catch(() => null); if (b) { g.drawImage(b, 0, 0, m.w, m.h); b.width = 0; } }
-  for (const o of objs) if (o.k === 'i') await imageReady(o.b);
+  for (const o of objs) if (o.k === 'i') await imageReady(o.b); else if (o.pb) await imageReady(o.pb);
   for (const o of objs) K.drawObj(g, o, m.c === 'dark' && !m.b, image);
   return c;
 }
@@ -80,6 +80,27 @@ export async function addImage(file) {               // يصغّر الصور ا
     const t = file.type === 'image/png' ? 'image/png' : 'image/jpeg', b = await new Promise(r => c.toBlob(r, t, .88)), out = { id: await S.putBlob(b, file.name || 'صورة'), w: c.width, h: c.height };
     c.width = 0; return out;
   } finally { URL.revokeObjectURL(u); }
+}
+// يجهّز ملف صوت أو مقطع: يحفظه، ويقرأ مدته، ويأخذ صورة من أول المقطع
+const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', caf: 'audio/x-caf', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac', weba: 'audio/webm', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+export const isMedia = f => /^(audio|video)\//.test(f.type) || (f.name.split('.').pop().toLowerCase() in MIME);
+export async function addMedia(file) {
+  if (file.size > 300 * 1048576) throw Object.assign(new Error('big'), { name: 'TooBig' });
+  const data = await S.read(file), type = MIME[file.name.split('.').pop().toLowerCase()] || file.type, u = URL.createObjectURL(new Blob([data], { type })), v = document.createElement('video');
+  const ev = (n, ms) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error('timeout')), ms); v.addEventListener(n, () => { clearTimeout(t); ok(); }, { once: true }); v.addEventListener('error', () => { clearTimeout(t); no(Object.assign(new Error('format'), { name: 'BadFormat' })); }, { once: true }); });
+  try {
+    v.muted = true; v.playsInline = true; v.preload = 'auto'; const meta = ev('loadedmetadata', 12000); v.src = u; v.load(); await meta;
+    const d = Number.isFinite(v.duration) ? Math.round(v.duration * 1000) : 0, w = v.videoWidth, h = v.videoHeight, out = { d, n: base(file.name) };
+    if (w && h) {
+      out.vid = 1; out.vw = w; out.vh = h;
+      try {
+        if (v.readyState < 2) await ev('loadeddata', 5000); const sk = ev('seeked', 5000); v.currentTime = Math.min(.5, (v.duration || 1) / 4); await sk;
+        const k = Math.min(1, 1000 / Math.max(w, h)), c = document.createElement('canvas'); c.width = w * k; c.height = h * k; c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+        out.pb = await S.putBlob(await new Promise(r => c.toBlob(r, 'image/jpeg', .82)), 'صورة المقطع'); c.width = 0;
+      } catch (e) { console.warn('poster', e); }
+    }
+    out.b = await S.putBlob({ type }, file.name, data); return out;
+  } finally { v.removeAttribute('src'); v.load(); URL.revokeObjectURL(u); }
 }
 export async function pdfPages(file) {
   const data = await S.read(file); let d, pw;
@@ -210,6 +231,7 @@ export async function buildPdf(note) {
     for (const o of await S.loadInk(m.i)) {
       if (o.k === 'i') { const b = await S.getBlob(o.b); if (!b) continue; const im = b.type === 'image/png' ? await out.embedPng(b.data) : b.type === 'image/jpeg' ? await out.embedJpg(b.data) : null; if (im) pg.drawImage(im, { x: o.x, y: H - o.y - o.h, width: o.w, height: o.h }); else { const i = await imageReady(o.b), c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; c.getContext('2d').drawImage(i, 0, 0); await raster(c, o.x, o.y, o.w, o.h); } continue; }
       if (o.k === 't') { const h = K.textLayout(o).h + o.fs * .3, c = document.createElement('canvas'), s = Math.min(4, 3000 / Math.max(o.w, h)); c.width = Math.ceil(o.w * s); c.height = Math.ceil(h * s); const g = c.getContext('2d'); g.scale(s, s); g.translate(-o.x, -o.y); K.drawObj(g, o, dark); await raster(c, o.x, o.y, o.w, h); continue; }
+      if (o.k === 's') { if (o.pb) await imageReady(o.pb); const c = document.createElement('canvas'), s = Math.min(4, 2000 / Math.max(o.w, o.h)); c.width = Math.ceil(o.w * s); c.height = Math.ceil(o.h * s); const g = c.getContext('2d'); g.scale(s, s); g.translate(-o.x, -o.y); K.drawObj(g, o, dark, image); await raster(c, o.x, o.y, o.w, o.h); continue; }
       if (o.k === 'm') { const q = { x: o.x, y: H - o.y - o.h, width: o.w, height: o.h }, c = hex(o.c, dark); pg.drawRectangle(o.o ? { ...q, borderColor: c, borderWidth: 1, borderDashArray: [5, 4], borderOpacity: .8 } : { ...q, color: c }); continue; }
       const path = K.svgOf(o); if (!path) continue; const col = hex(o.c, dark);
       if (K.isLine(o.k)) pg.drawSvgPath(path, { x: 0, y: H, borderColor: col, borderWidth: o.w, borderLineCap: LineCapStyle.Round, borderOpacity: o.k === 'h' ? .5 : alpha(o.c), blendMode: o.k === 'h' && !dark ? BlendMode.Multiply : BlendMode.Normal });
