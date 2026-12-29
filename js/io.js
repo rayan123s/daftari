@@ -7,22 +7,34 @@ const here = p => new URL('../' + p, import.meta.url).href;
 const script = (src, g) => window[g] ? Promise.resolve(window[g]) : new Promise((ok, no) => { const s = document.createElement('script'); s.src = here(src); s.onload = () => ok(window[g]); s.onerror = () => no(new Error('load ' + src)); document.head.append(s); });
 const pdfLib = () => script('vendor/pdf-lib.min.js', 'PDFLib');
 export const fflate = () => script('vendor/fflate.js', 'fflate');
-let pdfjsP;
-const pdfjs = () => pdfjsP ||= import('../vendor/pdf/pdf.js').then(m => { m.GlobalWorkerOptions.workerSrc = here('vendor/pdf/worker.js'); return m; });
-async function openPdf(data, password) {
-  const m = await pdfjs();
-  return m.getDocument({ data: new Uint8Array(data.slice(0)), password, wasmUrl: here('vendor/pdf/wasm/'), standardFontDataUrl: here('vendor/pdf/fonts/'), isEvalSupported: false }).promise;
+// ملفات PDF على خيط مستقل. لو تعذر، نفس الكود يشتغل هنا.
+let W = null, core = null, wn = 0; const calls = new Map();
+function worker() {
+  return W ||= new Promise(ok => {
+    if (typeof OffscreenCanvas === 'undefined' || !OffscreenCanvas.prototype.transferToImageBitmap) return ok(null);
+    let w, up = false; const t = setTimeout(() => up || ok(null), 15000);
+    const die = e => { console.warn('pdf worker', e?.message || e); w?.terminate(); for (const c of calls.values()) c.no(Object.assign(new Error('worker'), { name: 'WorkerDied' })); calls.clear(); docs.clear(); if (up) W = null; else ok(null); };
+    try { w = new Worker(new URL('./pdfw.js', import.meta.url), { type: 'module' }); } catch (e) { return ok(null); }
+    w.onerror = die; w.onmessage = ({ data: d }) => { if (d.ready) { up = true; clearTimeout(t); return ok(w); } const c = calls.get(d.k); if (!c) return; if (d.step) return c.step?.(...d.step); calls.delete(d.k); if (d.e) c.no(Object.assign(new Error(d.e.message), d.e)); else c.ok(d.r); };
+  });
 }
+async function pdfCall(f, a, { move = [], step } = {}) {
+  const w = await worker(); if (!w) { core ||= await import('./pdfcore.js'); return core[f](...a, ...(step ? [step] : [])); }
+  return new Promise((ok, no) => { const k = ++wn; calls.set(k, { ok, no, step }); w.postMessage({ k, f, a }, move); });
+}
+export const stopBg = async key => { const w = await worker(); w ? w.postMessage({ f: 'stop', a: [key] }) : core?.stop(key); };
+export const free = c => { if (c) c.close ? c.close() : (c.width = 0); };
 
 // ——— خلفيات الصفحات (PDF أو صورة) ———
 const docs = new Map(), imgs = new Map();
-export function pdfDoc(id) {
-  if (!docs.has(id)) {
-    if (docs.size > 3) { const k = docs.keys().next().value; docs.get(k).then(d => d?.destroy()).catch(() => {}); docs.delete(k); }
-    const p = S.getBlob(id).then(b => b && openPdf(b.data, b.pw)); docs.set(id, p); p.then(d => { if (!d) docs.delete(id); }, () => docs.delete(id));
-  }
-  return docs.get(id);
+export function pdfDoc(id) {                      // يفتح الملف مرة وحدة، ويرجع عدد صفحاته
+  const had = docs.get(id); if (had) { docs.delete(id); docs.set(id, had); return had; }
+  if (docs.size > 2) { const k = docs.keys().next().value; docs.delete(k); pdfCall('close', [k]).catch(() => {}); }
+  const p = (async () => { const own = S.durable() && await S.get('blobs', id), b = own || await S.getBlob(id); if (!b) return null; const data = own ? b.data : b.data.slice(0); return pdfCall('open', [id, data, b.pw], { move: [data] }); })();
+  docs.set(id, p); p.then(n => { if (!n && docs.get(id) === p) docs.delete(id); }, () => docs.get(id) === p && docs.delete(id)); return p;
 }
+// يعيد المحاولة مرة إذا انقفل الملف أو طاح الخيط
+async function onDoc(m, f, a) { for (let n = 0; ; n++) { if (!await pdfDoc(m.b)) return null; try { return await pdfCall(f, [m.b, ...a]); } catch (e) { if (n || !/^(Closed|WorkerDied)$/.test(e?.name)) throw e; docs.delete(m.b); } } }
 export function image(id, cb) {
   const c = imgs.get(id); if (c?.img) return c.img; if (c) { cb && c.cbs.push(cb); return null; }
   const e = { cbs: cb ? [cb] : [] }; imgs.set(id, e);
@@ -37,24 +49,21 @@ export function image(id, cb) {
 export const imageReady = id => new Promise(ok => { const t = setTimeout(() => ok(null), 15000), im = image(id, () => { clearTimeout(t); ok(imgs.get(id)?.img); }); if (im) { clearTimeout(t); ok(im); } });
 
 // يرسم خلفية صفحة على كانفس بمقياس معيّن، أو جزءًا منها
-export async function renderBg(m, scale, rect) {
-  const [x, y, w, h] = rect || [0, 0, m.w, m.h], c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(w * scale)); c.height = Math.max(1, Math.round(h * scale));
-  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-  if (m.n == null) { const im = await imageReady(m.b); if (!im) return null; g.drawImage(im, -x * scale, -y * scale, m.w * scale, m.h * scale); return c; }
-  const d = await pdfDoc(m.b); if (!d) return null;
-  const p = await d.getPage(m.n + 1), v0 = p.getViewport({ scale: 1 }), s = m.w / v0.width * scale;
-  await p.render({ canvasContext: g, canvas: c, viewport: p.getViewport({ scale: s, offsetX: -x * scale, offsetY: -y * scale }) }).promise;
-  p.cleanup(); return c;
+export async function renderBg(m, scale, rect, key = uid()) {
+  const [x, y, w, h] = rect || [0, 0, m.w, m.h];
+  if (m.n != null) {
+    const b = await onDoc(m, 'render', [m.n, m.w, scale, [x, y, w, h], key]); if (!b || !b.close) return b;
+    const c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d', { alpha: false }).drawImage(b, 0, 0); b.close(); return c;      // نسخة على كرت الشاشة، فالرسم منها خفيف
+  }
+  const im = await imageReady(m.b); if (!im) return null; const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * scale)); c.height = Math.max(1, Math.round(h * scale));
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, -x * scale, -y * scale, m.w * scale, m.h * scale); return c;
 }
-export async function pageText(m) {
-  if (!m.b || m.n == null) return ''; const d = await pdfDoc(m.b); if (!d) return '';
-  const t = await (await d.getPage(m.n + 1)).getTextContent(); return t.items.map(i => i.str + (i.hasEOL ? ' ' : '')).join('');
-}
+export const pageText = async m => m.b && m.n != null ? await onDoc(m, 'text', [m.n]) || '' : '';
+export const pageItems = m => onDoc(m, 'items', [m.n, m.w]);
 export async function pageCanvas(m, objs, width) {
   const s = width / m.w, c = document.createElement('canvas'); c.width = Math.round(width); c.height = Math.round(m.h * s);
   const g = c.getContext('2d'); g.scale(s, s); K.drawPaper(g, m);
-  if (m.b) { const b = await renderBg(m, s).catch(() => null); if (b) { g.drawImage(b, 0, 0, m.w, m.h); b.width = 0; } }
+  if (m.b) { const b = await renderBg(m, s).catch(() => null); if (b) { g.drawImage(b, 0, 0, m.w, m.h); free(b); } }
   for (const o of objs) if (o.k === 'i') await imageReady(o.b); else if (o.pb) await imageReady(o.pb);
   for (const o of objs) K.drawObj(g, o, m.c === 'dark' && !m.b, image);
   return c;
@@ -84,38 +93,61 @@ export async function addImage(file) {               // يصغّر الصور ا
 // يجهّز ملف صوت أو مقطع: يحفظه، ويقرأ مدته، ويأخذ صورة من أول المقطع
 const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', caf: 'audio/x-caf', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac', weba: 'audio/webm', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
 export const isMedia = f => /^(audio|video)\//.test(f.type) || (f.name.split('.').pop().toLowerCase() in MIME);
-export async function addMedia(file) {
-  if (file.size > 300 * 1048576) throw Object.assign(new Error('big'), { name: 'TooBig' });
-  const data = await S.read(file), type = MIME[file.name.split('.').pop().toLowerCase()] || file.type, u = URL.createObjectURL(new Blob([data], { type })), v = document.createElement('video');
-  const ev = (n, ms) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error('timeout')), ms); v.addEventListener(n, () => { clearTimeout(t); ok(); }, { once: true }); v.addEventListener('error', () => { clearTimeout(t); no(Object.assign(new Error('format'), { name: 'BadFormat' })); }, { once: true }); });
-  try {
-    v.muted = true; v.playsInline = true; v.preload = 'auto'; const meta = ev('loadedmetadata', 12000); v.src = u; v.load(); await meta;
-    const d = Number.isFinite(v.duration) ? Math.round(v.duration * 1000) : 0, w = v.videoWidth, h = v.videoHeight, out = { d, n: base(file.name) };
-    if (w && h) {
-      out.vid = 1; out.vw = w; out.vh = h;
-      try {
-        if (v.readyState < 2) await ev('loadeddata', 5000); const sk = ev('seeked', 5000); v.currentTime = Math.min(.5, (v.duration || 1) / 4); await sk;
-        const k = Math.min(1, 1000 / Math.max(w, h)), c = document.createElement('canvas'); c.width = w * k; c.height = h * k; c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-        out.pb = await S.putBlob(await new Promise(r => c.toBlob(r, 'image/jpeg', .82)), 'صورة المقطع'); c.width = 0;
-      } catch (e) { console.warn('poster', e); }
-    }
-    out.b = await S.putBlob({ type }, file.name, data); return out;
-  } finally { v.removeAttribute('src'); v.load(); URL.revokeObjectURL(u); }
+const isVid = (f, type) => /^video/.test(type || f.type);
+export const mediaType = (name, type) => MIME[name.split('.').pop().toLowerCase()] || type || 'video/mp4';
+// يفحص المقطع داخل الصفحة نفسها، لأن Safari ما يجهّز صورة لمقطع خارجها
+async function probe(src, type) {
+  const go = async t => {
+    const u = URL.createObjectURL(new Blob([src], { type: t })), v = document.createElement('video'), out = {};
+    Object.assign(v, { muted: true, defaultMuted: true, playsInline: true, autoplay: true, preload: 'auto' }); v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.className = 'probe'; document.body.append(v);
+    const till = (ns, ms) => new Promise(ok => { const end = r => { clearTimeout(q); for (const n of [...ns, 'error']) v.removeEventListener(n, on); ok(r); }, on = e => end(e.type), q = setTimeout(() => end(''), ms); for (const n of [...ns, 'error']) v.addEventListener(n, on); });
+    try {
+      const meta = till(['loadedmetadata'], 9000); v.src = u; v.load(); const r = await meta; if (r === 'error' || v.error) { console.warn('probe', t, v.error?.code, v.error?.message, src.byteLength ?? src.size); return { bad: 1 }; } if (!r) return out;
+      if (Number.isFinite(v.duration)) out.d = Math.round(v.duration * 1000); out.vw = v.videoWidth; out.vh = v.videoHeight; if (!out.vw) return out;
+      const c = document.createElement('canvas'), k = Math.min(1, 1000 / Math.max(out.vw, out.vh)), g = c.getContext('2d', { willReadFrequently: true }); c.width = out.vw * k; c.height = out.vh * k;
+      for (const at of [Math.min(.4, (v.duration || 1) / 4), Math.min(1.5, (v.duration || 1) / 2), 0]) {
+        if (v.readyState < 2) { v.play().catch(() => {}); await till(['loadeddata', 'timeupdate', 'playing'], 2500); } v.pause();
+        const sk = till(['seeked'], 1800); v.currentTime = at; await sk; if (v.readyState < 2) continue; await new Promise(r => setTimeout(r, 60));
+        if (grab(v, g, c)) { out.pic = await new Promise(r => c.toBlob(r, 'image/jpeg', .82)); break; }
+      }
+      c.width = 0; return out;
+    } catch (e) { console.warn('probe', e); return out; } finally { v.pause(); v.removeAttribute('src'); v.load(); v.remove(); URL.revokeObjectURL(u); }
+  };
+  let r = await go(type); if (r.bad) { await new Promise(q => setTimeout(q, 500)); r = await go(type); } if (r.bad && type !== 'video/mp4' && isVid({}, type)) r = await go('video/mp4'); return r;      // التعثر أحيانًا مؤقت
 }
+// يرسم اللقطة، ويرجع false إذا طلعت فاضية
+export function grab(v, g, c) { g.clearRect(0, 0, c.width, c.height); g.drawImage(v, 0, 0, c.width, c.height); const d = g.getImageData(0, 0, c.width, c.height).data; let lo = 765, hi = 0; for (let i = 0; i < d.length; i += 4 * 97) { if (!d[i + 3]) continue; const q = d[i] + d[i + 1] + d[i + 2]; lo = Math.min(lo, q); hi = Math.max(hi, q); } return hi > lo + 12; }
+export async function addMedia(file) {
+  if (file.size > 500 * 1048576) throw Object.assign(new Error('big'), { name: 'TooBig' });
+  const type = mediaType(file.name, file.type); let b;
+  if (S.durable() && file.size > 3e6) b = await S.putFile(file, file.name, type).catch(e => { if (e?.name === 'QuotaExceededError') throw e; console.warn('putFile', e); });
+  if (!b) { const data = await S.read(file); if (!data.byteLength) throw Object.assign(new Error('empty'), { name: 'FileReadError' }); b = await S.putBlob({ type }, file.name, data); }
+  return mediaInfo(b, file.name, type);
+}
+export async function mediaInfo(b, name, type, keep) {
+  const r = await probe((await S.get('blobs', b)).data, type), out = { b, d: r.d || 0, n: base(name) };
+  if (r.bad) { if (!keep) { await S.del('blobs', b); await S.del('dirty', 'b:' + b); } throw Object.assign(new Error('format'), { name: 'BadFormat' }); }
+  if (r.vw || (isVid({}, type) && r.vw == null)) { out.vid = 1; out.vw = r.vw || 16; out.vh = r.vh || 9; if (r.pic) out.pb = await S.putBlob(r.pic, 'صورة المقطع').catch(() => undefined); }
+  return out;
+}
+export function mediaObj(r, m, x = m.w / 2, y = m.h * .3) {
+  const k = r.vid ? Math.min(m.w * .55 / r.vw, m.h * .45 / r.vh) : 0, w = k ? r.vw * k : 230, h = k ? r.vh * k : 56, lim = (v, hi) => Math.min(Math.max(0, hi), Math.max(0, v));
+  return { i: uid(), k: 's', b: r.b, n: r.n, d: r.d, x: lim(x - w / 2, m.w - w), y: lim(y - h / 2, m.h - h), w, h, ...(r.vid ? { vid: 1, ...(r.pb && { pb: r.pb }) } : { c: '#9c3d2c' }) };
+}
+// دفتر جديد فيه المقطع، حتى يشتغل ويتكتب حوله
+export async function mediaNote(r, name, parent) { const m = { i: uid(), w: 620, h: 877, t: 'lines', c: 'white' }, it = S.newItem('note', base(name), parent, { pages: [m], cv: { c: 2, p: 0 }, pr: {} }); await S.saveItem(it); await S.saveInk(it, m.i, [mediaObj(r, m)]); return it; }
+export const mediaErr = e => e?.name === 'TooBig' ? 'المقطع أكبر من 500 ميجا. قصّه من تطبيق الصور، ثم جرّب.' : e?.name === 'BadFormat' ? 'الآيباد ما يشغّل هذا النوع. جرّب MP4 أو MOV أو MP3 أو M4A.' : e?.name === 'QuotaExceededError' ? 'مساحة الجهاز لا تكفي لهذا الملف.' : 'ما قدرنا نقرأ هذا الملف. احفظه في تطبيق «الملفات» ثم اختره من هناك.';
 export async function pdfPages(file) {
-  const data = await S.read(file); let d, pw;
+  const data = await S.read(file), b = await S.putBlob({ type: 'application/pdf' }, file.name, data), drop = async () => { await S.del('blobs', b).catch(() => {}); await S.del('dirty', 'b:' + b).catch(() => {}); }; let again = false;
   for (;;) {
-    try { d = await openPdf(data, pw); break; }
-    catch (e) { if (e?.name !== 'PasswordException') throw e; busy(); pw = await ask(pw ? 'كلمة المرور غير صحيحة، جرّب مرة ثانية' : 'الملف محمي، اكتب كلمة المرور', '', 'فتح'); if (!pw) return null; busy('أفتح الملف…'); }
+    try { await pdfDoc(b); break; }
+    catch (e) {
+      if (e?.name !== 'PasswordException') { await drop(); throw e; } busy(); const pw = await ask(again ? 'كلمة المرور غير صحيحة، جرّب مرة ثانية' : 'الملف محمي، اكتب كلمة المرور', '', 'فتح'); if (!pw) { await drop(); return null; }
+      again = true; busy('أفتح الملف…'); await S.put('blobs', { ...(await S.get('blobs', b)), pw });
+    }
   }
-  const b = await S.putBlob({ type: 'application/pdf' }, file.name, data), pages = [];
-  if (pw) await S.put('blobs', { ...(await S.get('blobs', b)), pw });
-  for (let n = 0; n < d.numPages; n++) {
-    const v = (await d.getPage(n + 1)).getViewport({ scale: 1 }), k = (v.width > v.height ? 877 : 620) / v.width;
-    pages.push({ i: uid(), w: Math.round(v.width * k), h: Math.round(v.height * k), b, n, c: 'white' });
-    if (n % 40 === 39) busy(`أجهّز الصفحات ${n + 1} من ${d.numPages}`);
-  }
-  d.destroy(); return pages;
+  const L = await pdfCall('sizes', [b], { step: (n, of) => busy(`أجهّز الصفحات ${n} من ${of}`) });
+  return L.map(([w, h], n) => { const k = (w > h ? 877 : 620) / w; return { i: uid(), w: Math.round(w * k), h: Math.round(h * k), b, n, c: 'white' }; });
 }
 export const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 export const isImg = f => /^image\//.test(f.type) && !/svg/.test(f.type);
@@ -140,6 +172,7 @@ export async function importFiles(files, parent) {
         else if (/cnote/i.test(f.name)) throw new Error('cnote');
         else { const b = await S.putBlob(f, f.name, data), it = S.newItem('file', f.name, parent, { b, size: data.byteLength, mime: f.type }); await S.saveItem(it); made.push(it); }
       }
+      else if (isMedia(f)) { busy('أجهّز ' + f.name); try { made.push(await mediaNote(await addMedia(f), f.name, parent)); } catch (e) { console.warn(e); bad.push(`«${f.name}»: ${mediaErr(e)}`); } }
       else { busy('أحفظ ' + f.name); const b = await S.putBlob(f, f.name), it = S.newItem('file', f.name, parent, { b, size: f.size, mime: f.type }); await S.saveItem(it); made.push(it); }
     });
   } finally { busy(); }
@@ -253,10 +286,11 @@ export async function backup() {
     const F = await fflate(), parts = []; let fin; const done = new Promise((ok, no) => (fin = [ok, no]));
     const z = new F.Zip((e, d, last) => { if (e) return fin[1](e); parts.push(d); if (parts.length > 200) parts.splice(0, parts.length, new Blob(parts)); if (last) fin[0](); });
     const add = (name, data, zip) => { const f = zip ? new F.ZipDeflate(name, { level: 6 }) : new F.ZipPassThrough(name); z.add(f); f.push(data, true); };
+    const addBig = async (name, blob) => { const f = new F.ZipPassThrough(name), n = 4194304; z.add(f); for (let at = 0; at < blob.size; at += n) f.push(new Uint8Array(await blob.slice(at, at + n).arrayBuffer()), at + n >= blob.size); };
     const items = [...S.items.values()].map(i => Object.fromEntries(Object.entries(i).filter(([k]) => k[0] !== '_'))), ids = new Set(), meta = {}; let missing = 0;
     for (const it of S.items.values()) for (const b of await S.blobsOf(it)) ids.add(b);
     let n = 0;
-    for (const id of ids) { busy(`أجهّز النسخة الاحتياطية: ${++n} من ${ids.size}`); const b = await S.getBlob(id).catch(() => null); if (!b) { missing++; continue; } meta[id] = { type: b.type, name: b.name, size: b.size, pw: b.pw }; add('blobs/' + id, new Uint8Array(b.data)); }
+    for (const id of ids) { busy(`أجهّز النسخة الاحتياطية: ${++n} من ${ids.size}`); const b = await S.getBlob(id).catch(() => null); if (!b) { missing++; continue; } meta[id] = { type: b.type, name: b.name, size: b.size, pw: b.pw }; if (b.data instanceof Blob) await addBig('blobs/' + id, b.data); else add('blobs/' + id, new Uint8Array(b.data)); }
     add('data.json', F.strToU8(JSON.stringify({ v: 1, items, inks: await S.all('inks'), blobs: meta })), true);
     z.end(); await done; busy();
     const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

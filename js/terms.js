@@ -22,19 +22,19 @@ export function termsIn(text, max = 8) {
 }
 
 // ——— مصطلحات نثبّتها: نبدلها برمز قبل الترجمة ثم نرجعها بالعربي، لأن النموذج يخترع لها معاني. المعرّف / النكرة أو المضاف ———
-const HOLD = new Map(`frictionless incline=المستوى المائل عديم الاحتكاك/مستوى مائل عديم الاحتكاك|frictionless inclined plane=المستوى المائل عديم الاحتكاك/مستوى مائل عديم الاحتكاك|incline=المستوى المائل/مستوى مائل|inclined plane=المستوى المائل/مستوى مائل|cosine=جيب التمام/جيب تمام|sine=الجيب/جيب|scalars=الكميات القياسية/كميات قياسية|scalar=الكمية القياسية/كمية قياسية|spring constant=ثابت النابض/ثابت النابض|force constant=ثابت النابض/ثابت النابض|hypotenuse=الوتر/وتر|asymptote=خط التقارب/خط تقارب|asymptotes=خطوط التقارب/خطوط تقارب|horizontal asymptote=خط التقارب الأفقي/خط تقارب أفقي|vertical asymptote=خط التقارب الرأسي/خط تقارب رأسي|integrand=الدالة المُكامَلة/دالة مُكامَلة|antiderivative=المشتقة العكسية/مشتقة عكسية|antiderivatives=المشتقات العكسية/مشتقات عكسية|eigenvalue=القيمة الذاتية/قيمة ذاتية|eigenvalues=القيم الذاتية/قيم ذاتية|eigenvector=المتجه الذاتي/متجه ذاتي|buoyant force=قوة الطفو/قوة طفو|drag force=قوة السحب/قوة سحب|centripetal force=القوة المركزية/قوة مركزية|centripetal acceleration=التسارع المركزي/تسارع مركزي|moment of inertia=عزم القصور الذاتي/عزم قصور ذاتي|work-energy theorem=نظرية الشغل والطاقة/نظرية الشغل والطاقة|work-kinetic energy theorem=نظرية الشغل والطاقة الحركية/نظرية الشغل والطاقة الحركية|integration by parts=التكامل بالتجزئة/التكامل بالتجزئة|u-substitution=التعويض/التعويض|partial fractions=الكسور الجزئية/الكسور الجزئية|washer method=طريقة الحلقات/طريقة حلقات|disk method=طريقة الأقراص/طريقة أقراص|shell method=طريقة القشور/طريقة قشور|improper integral=التكامل المعتل/تكامل معتل|improper integrals=التكاملات المعتلة/تكاملات معتلة|chain rule=قاعدة السلسلة/قاعدة السلسلة|product rule=قاعدة الضرب/قاعدة الضرب|quotient rule=قاعدة القسمة/قاعدة القسمة|power rule=قاعدة القوى/قاعدة القوى|dot product=الضرب النقطي/الضرب النقطي|scalar product=الضرب القياسي/الضرب القياسي|cross product=الضرب الاتجاهي/الضرب الاتجاهي|null character=الحرف الفارغ/حرف فارغ|syntax error=الخطأ الصياغي/خطأ صياغي|syntax errors=الأخطاء الصياغية/أخطاء صياغية|header file=ملف الترويسة/ملف ترويسة|function prototype=النموذج الأولي للدالة/نموذج أولي للدالة|for loop=حلقة for/حلقة for|while loop=حلقة while/حلقة while|do-while loop=حلقة do-while/حلقة do-while|if statement=جملة if/جملة if|switch statement=جملة switch/جملة switch|free-body diagram=مخطط الجسم الحر/مخطط جسم حر|free body diagram=مخطط الجسم الحر/مخطط جسم حر|inflection point=نقطة الانعطاف/نقطة انعطاف|terminal speed=السرعة الحدية/سرعة حدية|pass by reference=التمرير بالمرجع/تمرير بالمرجع|pass by value=التمرير بالقيمة/تمرير بالقيمة`.split('|').map(p => { const [k, v] = p.split('='); return [k, v.split('/')]; }));
+const HOLD = new Map(`solid of revolution=المجسم الدوراني/مجسم دوراني|solids of revolution=المجسمات الدورانية/مجسمات دورانية|axis of revolution=محور الدوران/محور الدوران|surface of revolution=السطح الدوراني/سطح دوراني|volumes by slicing=الحجوم بالتقطيع/الحجوم بالتقطيع|disks and washers=الأقراص والحلقات/أقراص وحلقات|washers=الحلقات/حلقات|washer=الحلقة/حلقة|cylindrical shells=القشور الأسطوانية/قشور أسطوانية|cylindrical shell=القشرة الأسطوانية/قشرة أسطوانية|annulus=الحلقة الدائرية/حلقة دائرية|arc length=طول القوس/طول قوس|method of disks=طريقة الأقراص/طريقة الأقراص|method of washers=طريقة الحلقات/طريقة الحلقات|method of cylindrical shells=طريقة القشور الأسطوانية/طريقة القشور الأسطوانية|frictionless incline=المستوى المائل عديم الاحتكاك/مستوى مائل عديم الاحتكاك|frictionless inclined plane=المستوى المائل عديم الاحتكاك/مستوى مائل عديم الاحتكاك|incline=المستوى المائل/مستوى مائل|inclined plane=المستوى المائل/مستوى مائل|cosine=جيب التمام/جيب تمام|sine=الجيب/جيب|scalars=الكميات القياسية/كميات قياسية|scalar=الكمية القياسية/كمية قياسية|spring constant=ثابت النابض/ثابت النابض|force constant=ثابت النابض/ثابت النابض|hypotenuse=الوتر/وتر|asymptote=خط التقارب/خط تقارب|asymptotes=خطوط التقارب/خطوط تقارب|horizontal asymptote=خط التقارب الأفقي/خط تقارب أفقي|vertical asymptote=خط التقارب الرأسي/خط تقارب رأسي|integrand=الدالة المُكامَلة/دالة مُكامَلة|antiderivative=المشتقة العكسية/مشتقة عكسية|antiderivatives=المشتقات العكسية/مشتقات عكسية|eigenvalue=القيمة الذاتية/قيمة ذاتية|eigenvalues=القيم الذاتية/قيم ذاتية|eigenvector=المتجه الذاتي/متجه ذاتي|buoyant force=قوة الطفو/قوة طفو|drag force=قوة السحب/قوة سحب|centripetal force=القوة المركزية/قوة مركزية|centripetal acceleration=التسارع المركزي/تسارع مركزي|moment of inertia=عزم القصور الذاتي/عزم قصور ذاتي|work-energy theorem=نظرية الشغل والطاقة/نظرية الشغل والطاقة|work-kinetic energy theorem=نظرية الشغل والطاقة الحركية/نظرية الشغل والطاقة الحركية|integration by parts=التكامل بالتجزئة/التكامل بالتجزئة|u-substitution=التعويض/التعويض|partial fractions=الكسور الجزئية/الكسور الجزئية|washer method=طريقة الحلقات/طريقة حلقات|disk method=طريقة الأقراص/طريقة أقراص|shell method=طريقة القشور/طريقة قشور|improper integral=التكامل المعتل/تكامل معتل|improper integrals=التكاملات المعتلة/تكاملات معتلة|chain rule=قاعدة السلسلة/قاعدة السلسلة|product rule=قاعدة الضرب/قاعدة الضرب|quotient rule=قاعدة القسمة/قاعدة القسمة|power rule=قاعدة القوى/قاعدة القوى|dot product=الضرب النقطي/الضرب النقطي|scalar product=الضرب القياسي/الضرب القياسي|cross product=الضرب الاتجاهي/الضرب الاتجاهي|null character=الحرف الفارغ/حرف فارغ|syntax error=الخطأ الصياغي/خطأ صياغي|syntax errors=الأخطاء الصياغية/أخطاء صياغية|header file=ملف الترويسة/ملف ترويسة|function prototype=النموذج الأولي للدالة/نموذج أولي للدالة|for loop=حلقة for/حلقة for|while loop=حلقة while/حلقة while|do-while loop=حلقة do-while/حلقة do-while|if statement=جملة if/جملة if|switch statement=جملة switch/جملة switch|free-body diagram=مخطط الجسم الحر/مخطط جسم حر|free body diagram=مخطط الجسم الحر/مخطط جسم حر|inflection point=نقطة الانعطاف/نقطة انعطاف|terminal speed=السرعة الحدية/سرعة حدية|pass by reference=التمرير بالمرجع/تمرير بالمرجع|pass by value=التمرير بالقيمة/تمرير بالقيمة`.split('|').map(p => { const [k, v] = p.split('='); return [k, v.split('/')]; }));
 const HRE = new RegExp(`(?<![\\w-])(${[...HOLD.keys()].sort((a, b) => b.length - a.length).join('|')})(?![\\w-])((?<=constant) [a-zA-Z](?![\\w']))?`, 'gi');
-export function hold(s) {
-  const h = []; if (/\bX\d/.test(s)) return { s, h };
+export function hold(s, from = 0) {
+  const h = []; s = s.replace(/(?<![\w-])([a-z])-(?=(axis|axes|coordinates?|intercepts?)\b)/g, (m, c) => { if (h.length + from > 7) return m; h.push({ ar: c }); return 'X' + (h.length + from + 1) + '-'; });
   const o = s.replace(/\bsin of\b/g, 'sine of').replace(/\bcos of\b/g, 'cosine of').replace(/\b(a |the )?scalar quantity\b/gi, '$1standard quantity').replace(/\bscalar quantities\b/gi, 'standard quantities').replace(HRE, (m, k, v1, at, all) => {
-    if (h.length > 7) return m; const v = HOLD.get(k.toLowerCase()), of = /^\s+of\b/.test(all.slice(at + m.length)), the = /\b(the|this|its|using|by|use)\s+$/i.test(all.slice(0, at)) || at === 0; h.push({ ar: (the && !of ? v[0] : v[1]) + (v1 || ''), of }); return 'X' + (h.length + 1);
+    if (h.length + from > 7) return m; const v = HOLD.get(k.toLowerCase()), of = /^\s+of\b/.test(all.slice(at + m.length)), the = /\b(the|this|its|using|by|use)\s+$/i.test(all.slice(0, at)) || at === 0; h.push({ ar: (the && !of ? v[0] : v[1]) + (v1 || ''), of }); return 'X' + (h.length + from + 1);
   });
   return { s: o, h };
 }
 // يرجّع null إذا ضاع رمز أو تكرر، وقتها نترجم الجملة بدون تثبيت
-export function release(ar, h) {
+export function release(ar, h, from = 0) {
   for (let i = 0; i < h.length; i++) {
-    const t = 'X' + (i + 2); if (ar.split(t).length !== 2) return null; const a = h[i].ar;
+    const t = 'X' + (i + from + 2); if (ar.split(new RegExp(t + '(?!\\d)')).length !== 2) return null; const a = h[i].ar;
     if (h[i].of) ar = ar.replace(new RegExp(t + ' (من|في|ل) (?=ال)'), t + ' ').replace(new RegExp(t + ' لل'), t + ' ال');
     ar = ar.replace(new RegExp(`(^|\\s)([وف]?)(ل|ب|ك)?ـ?\\s*(?:الـ? ?)?${t}`), (m, sp, w, p = '') => { const bare = !p && !w; return sp + w + (p === 'ل' && a.startsWith('ال') ? 'لل' + a.slice(2) : p + a) + (bare ? '' : ''); }).replace(t, a);
   }
@@ -42,19 +42,30 @@ export function release(ar, h) {
 }
 
 // ——— تهيئة الإنجليزي قبل الترجمة: صياغات يفهمها النموذج أفضل ———
+const GEO = /\b(volumes?|revol\w+|cross[- ]sections?|region|axis|radius|cone|sphere|cylinder)\b/i;
 const PRE = [
+  [/\bmake a conjecture (as to|about) which\b/gi, 'Guess which one'], [/\bis (\d+|X\d+) (ft|m|cm|in) high\b/g, 'has a height of $1 $2'], [/\bconjecture\b/g, 'guess'],
+  [/\b(solid|region) that results when\b/gi, '$1 formed when'], [/\brevolved about\b/gi, 'rotated around'], [/\brevolving\b(.{3,60}?)\babout\b/gi, 'rotating$1around'], [/\bbounded (between|by)\b/gi, 'enclosed $1'], [/\bgiven that\b/gi, 'knowing that'], [/\bwith a radius of\b/gi, 'of radius'],
   [/\b([Aa])n? (\w+) of mass ([\d.]+) ?(kg|g)\b/g, '$1 $3 $4 $2'],
   [/\bdifferentiate\b/gi, 'derive'], [/\bdo(es)? no work\b/gi, 'do$1 zero work'],
 ];
 export function before(s) {
   if (/^[^a-z]*[A-Z]{3,}[^a-z]*$/.test(s) && /\s/.test(s.trim())) s = s.toLowerCase().replace(/[a-z]/, c => c.toUpperCase()).replace(/newton/g, 'Newton');
   if (PHYS.test(s) || MATH.test(s)) s = s.replace(/\b(Find|Evaluate) (?=(the|an?|all|its|each)\b)/g, 'Calculate ');
-  for (const [r, t] of PRE) s = s.replace(r, t); return s;
+  for (const [r, t] of PRE) s = s.replace(r, t);
+  if (GEO.test(s) && !/\b(liquid|gas|state|material|density)\b/i.test(s)) s = s.replace(/\bsolid(s?)\b(?! (line|sphere|cylinder|cone|angle|curve))/g, 'shape$1');
+  return s;
 }
 // ——— تصحيح العربي بعد الترجمة: [شرط في الإنجليزي، الخطأ، الصواب] ———
 const L = '(?<![\\u0600-\\u06ff])', R = '(?![\\u0600-\\u06ff])', w = (bad, good) => [new RegExp(`${L}([وف]?[بكل]?)${bad}${R}`, 'g'), '$1' + good];
 const PHYS = /\b(force|energy|joules?|displacement|kinetic|friction|gravity|newton|particle|block|mass|spring)\b/i, MATH = /\b(functions?|x|f\(x\)|derivative|integral|series|curve|converge\w*|approach\w*)\b/i, PROG = /\b(array|program|code|loop|variable|character|compiler|int|char|function|c\+\+|statement|null|index|print\w*|memory)\b/i;
 const POST = [
+  [s => /\bvolumes?\b/i.test(s) && !/\b(book|journal|edition|sound|vol\.)\b/i.test(s), [w('المجلد', 'الحجم'), w('مجلد', 'حجم'), w('المجلدات', 'الحجوم'), w('مجلدات', 'حجوم'), w('أحجام', 'حجوم'), w('الأحجام', 'الحجوم'), [/حجم التداول/g, 'الحجم']]],
+  [s => /\bsolids?\b/i.test(s) && GEO.test(s) && !/\b(liquid|gas|material|shape)\b/i.test(s), [[/(^|[^\u0600-\u06ff])([وف]?[بك]?)الشكل(?![\u0600-\u06ff]| (المصاحب|التالي|المرفق|\d|المجاور|أدناه|أعلاه|\())/g, '$1$2المجسم'], w('للشكل', 'للمجسم'), w('شكل', 'مجسم'), w('شكلا', 'مجسمًا'), w('الأشكال', 'المجسمات'), w('أشكال', 'مجسمات'), [/(ال)?ماد[ةه] الصلبة/g, 'المجسم'], [/مادة صلبة/g, 'مجسم']]],
+  [s => /^consider\b/i.test(s), [[/^(النظر في|انظر في|ضع في اعتبارك|فكر في|خذ بعين الاعتبار|انظر إلى)/, 'تأمل']]],
+  [s => /^(solution\. )?(first )?sketch\b/i.test(s), [[/^(الحل[.:] )?(أولا[ًً]?،? )?(ال)?رسم /, '$1$2ارسم ']]], [s => /\bshow that\b/i.test(s), [[/(أظهر|اظهر|بين|إظهار|تبين) أن/g, 'أثبت أن']]],
+  [s => /\bfind\b/i.test(s), [[/([.؟!] )(العثور على|البحث عن|ابحث عن|اعثر على|إيجاد|احسب)/g, '$1أوجد']]], [s => /\bconjecture\b/i.test(s), [[/التخمين الخاص بك/g, 'تخمينك'], [/^(تخمين|خمن|خمّن|احزر)[^:.]{0,18}أكبر/, 'خمّن أيهما أكبر']]],
+  [s => /\brevol(ved|ving)\b/i.test(s), [[/تدار/g, 'تُدوَّر'], [/نصف كريهي/g, 'نصف كروي']]], [s => /perpendicular/i.test(s), [[/متعامد(ة)? مع/g, 'عمودي$1 على'], [/عموديا على/g, 'عموديًا على']]],
   [s => /displacement/i.test(s), [[/ال(نزوح|تهجير|تشريد)/g, 'الإزاحة'], [/(نزوح|تهجير)/g, 'إزاحة']]],
   [s => /magnitude/i.test(s), [w('الحجم', 'المقدار'), w('حجم', 'مقدار'), w('ضخامة', 'مقدار')]],
   [s => /\bproduct of\b/i.test(s) && !/(dot|cross|scalar|vector) product/i.test(s), [w('نتاج', 'حاصل ضرب'), w('منتج', 'حاصل ضرب'), w('ناتج', 'حاصل ضرب')]],
@@ -75,7 +86,7 @@ const POST = [
   [s => /improper/i.test(s), [[/(ال)?تكاملات (ال)?غير (ال)?(صحيحة|لائقة|سليمة|مناسبة)/g, 'التكاملات المعتلة'], [/(ال)?تكامل (ال)?غير (ال)?(صحيح|لائق|سليم|مناسب)/g, 'التكامل المعتل']]],
   [s => /by parts/i.test(s), [[/التكامل (حسب|عن طريق|بواسطة|ب)\s?(ال)?أجزاء/g, 'التكامل بالتجزئة']]],
   [s => /substitution/i.test(s), [[/u ?- ?استبدال|استبدال u|الاستبدال u/g, 'التعويض بـ u'], w('الاستبدال', 'التعويض'), w('استبدال', 'تعويض')]],
-  [s => /washer/i.test(s), [[/الغسالة|الغسالات/g, 'الحلقات']]], [s => /revolution/i.test(s) && /volume|solid|method/i.test(s), [[/الثورة/g, 'الدوران']]],
+  [s => /washer/i.test(s), [[/الغسالة|الغسالات/g, 'الحلقات']]], [s => /revolution/i.test(s) && /volume|solid|method|ax[ei]s/i.test(s), [[/الثورة/g, 'الدوران']]],
   [s => /\bseries\b/i.test(s) && MATH.test(s.replace(/series/gi, '')), [w('السلسلة', 'المتسلسلة'), w('للسلسلة', 'للمتسلسلة'), w('سلسلة', 'متسلسلة')]],
   [s => /\barrays?\b/i.test(s), [w('الصفيف', 'المصفوفة'), w('للصفيف', 'للمصفوفة'), w('صفيف', 'مصفوفة'), w('الصفائف', 'المصفوفات'), w('صفائف', 'مصفوفات'), [/مجموعة (ثنائية|أحادية|من الأحرف|من الأعداد)/g, 'مصفوفة $1'], [/المجموعة/g, 'المصفوفة']]],
   [s => /\bstrings?\b/i.test(s) && PROG.test(s), [[/السلسلة(?! النصية)/g, 'السلسلة النصية'], [/لاغي(ة)?/g, 'فارغ$1']]],
@@ -88,9 +99,12 @@ const POST = [
   [s => /(no|zero) work/i.test(s), [[/لا (تعمل|تقوم بأي شغل|تقوم بشغل|تؤثر) على/g, 'لا تبذل شغلًا على'], [/لا يعمل على/g, 'لا يبذل شغلًا على']]],
   [s => /two vectors/i.test(s), [[/(من|ل)\s?اثنين من المتجهات/g, 'لمتجهين']]],
   [s => /inclined?\b/i.test(s), [[/تجعل زاوية/g, 'يصنع زاوية'], [/يجعل زاوية/g, 'يصنع زاوية']]],
+  [s => /\benclosed|bounded\b/i.test(s), [[/المغلقة (بواسطة|من قبل|بين)|المحاطة (ب|بواسطة|بين)(?=\s|ـ)ـ?|المقي[ّ]?دة (ب|بين)(?=\s)/g, 'المحصورة بين'], [/بين ـ/g, 'بين']]],
+  [s => /\bbowl|hemispher/i.test(s), [[/نصف كريهي/g, 'نصف كروي']]], [s => /\bfind\b/i.test(s), [[/للعثور على/g, 'لإيجاد'], [/^(مثال [\d.]+:?) (العثور على|ابحث عن|البحث عن)/, '$1 أوجد']]],
   [() => true, [[/كمية قياسية ليس له(?!ا)/g, 'الكمية القياسية ليس لها'], [/^يكرر حلقة/g, 'تتكرر حلقة'], [/خيط خفيفة/g, 'خيط خفيف'], [/خالية من الاحتكاك/g, 'عديمة الاحتكاك'], [/^نحن (?=ن)/g, ''], [/^و(?=ت[\u0600-\u06ff]+ )/g, ''], [/من نصف قطر/g, 'نصف قطرها'], [/كيلو واط/g, 'كيلوواط'], [/^رسم (?=مخطط)/g, 'ارسم '], [/^العثور على/g, 'أوجد'], [/^(ابحث|اعثر) عن (?=(ال)?(تكامل|مشتق|قيمة|نهاية|مساحة|حجم|سرعة|تسارع|قوة))/g, 'أوجد '], [/(\d) %/g, '$1%']]],
 ];
 export function after(en, ar) {
+  const cap = en.match(/^(Figure|Fig\.|Table|Example|Exercise|Exercises|Section|Chapter|Theorem|Definition|Formula|Solution)\s*([A-Z]*[\d.\-–A-Za-z]{0,9})\.?$/i); if (cap) return ({ figure: 'الشكل', 'fig.': 'الشكل', table: 'الجدول', example: 'مثال', exercise: 'تمرين', exercises: 'تمارين', section: 'القسم', chapter: 'الفصل', theorem: 'نظرية', definition: 'تعريف', formula: 'الصيغة', solution: 'الحل' })[cap[1].toLowerCase()] + (cap[2] ? ' \u2066' + cap[2].replace(/^Ex-/i, '') + '\u2069' : '');
   for (const [ok, rs] of POST) if (ok(en)) for (const [r, t] of rs) ar = ar.replace(r, t);
   // النموذج يبسّط الأسس (x² تصير x2)، فنرجعها كما كتبت
   for (const t of new Set(en.match(/[\p{L}\d()]*[²³¹⁰⁴-⁹⁺⁻ⁿ₀-₉]+[\p{L}\d]*/gu) || [])) { const n = t.normalize('NFKC'); if (n !== t && !en.includes(n)) ar = ar.split(n).join(t); }

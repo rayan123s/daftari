@@ -41,6 +41,10 @@ export async function ensure() {
   finally { busy(); }
 }
 
+// المعادلات تمر في المترجم كرموز X2 و X3، لأنه ينقلها كما هي
+const MR = /[\uE100-\uE1FF]/g;
+const mathOut = s => { const m = []; return { s: s.replace(MR, c => { m.push(c); return 'X' + (m.length + 1); }).replace(/(X\d+)(?=[A-Za-z])/g, '$1 '), m }; };
+function mathIn(t, m) { if (t == null) return null; for (let i = m.length - 1; i >= 0; i--) { const q = t.split(new RegExp(`X ?${i + 2}(?!\\d)`)); if (q.length !== 2) return null; t = q.join(m[i]); } return t.replace(/ـ\s?(?=[\uE100-\uE1FF])/g, 'ـ '); }
 const BUL = /^\s*((?:[•▪◦●■□–\-*]|\(?[0-9]{1,3}[.)]|\(?[a-hA-H][.)])\s+)/;
 export async function translate(texts) {
   await engine(); clearTimeout(idle);
@@ -52,9 +56,12 @@ export async function translate(texts) {
   });
   if (todo.length) {
     const go = async l => (await call('translate', [{ models: [{ from: 'en', to: 'ar' }], texts: l.map(text => ({ text, html: false, qualityScores: false })) }])).map(x => x.target.text);
-    const H = todo.map(q => hold(before(q[3]))), r = (await go(H.map(h => h.s))).map((t, k) => release(t, H[k].h)), lost = r.flatMap((t, k) => t == null ? [k] : []);
-    if (lost.length) (await go(lost.map(k => before(todo[k][3])))).forEach((t, j) => (r[lost[j]] = t));
-    todo.forEach(([i, s, b, body], k) => { out[i] = b + after(body, r[k]); if (memo.size > 3000) memo.clear(); memo.set(s, out[i]); });
+    const one = async (L, held) => { const M = L.map(t => mathOut(before(t))), H = M.map(m => held ? hold(m.s, m.m.length) : { s: m.s, h: [] }); return (await go(H.map(h => h.s))).map((t, k) => mathIn(release(t, H[k].h, M[k].m.length), M[k].m)); };
+    const r = await one(todo.map(q => q[3]), true), gone = () => r.flatMap((t, k) => t == null ? [k] : []); let lost = gone();
+    if (lost.length) (await one(lost.map(k => todo[k][3]), false)).forEach((t, j) => (r[lost[j]] = t));
+    // ضاعت معادلة من الترجمة: نترجم جملة جملة، والجملة اللي ما تضبط تبقى بالأصل
+    for (const k of gone()) { const L = todo[k][3].split(/(?<=[.?!;:])\s+/), q = await one(L, true); r[k] = q.map((t, i) => t ?? L[i]).join(' '); }
+    todo.forEach(([i, s, b, body], k) => { out[i] = b + after(body.replace(MR, 'x'), r[k]); if (memo.size > 3000) memo.clear(); memo.set(s, out[i]); });
   }
   idle = setTimeout(() => !wait.size && stop(), 180000);      // نفضّي الذاكرة إذا ما استُخدم
   return out;
@@ -68,7 +75,7 @@ export async function ocr(canvas) {
   let w; try { w = await ocrP; } catch (e) { ocrP = null; throw e; }
   const { data } = await w.recognize(canvas, {}, { blocks: true, text: false });
   ocrIdle = setTimeout(() => { w.terminate(); ocrP = null; }, 120000);
-  return (data.blocks || []).flatMap(b => b.paragraphs).map(p => p.lines.map(l => ({ words: l.words.filter(q => q.confidence > 12).map(q => ({ t: q.text, x: q.bbox.x0, y: q.bbox.y0, w: q.bbox.x1 - q.bbox.x0, h: q.bbox.y1 - q.bbox.y0 })) })).filter(l => l.words.length)).filter(p => p.length);
+  return (data.blocks || []).flatMap(b => b.paragraphs).map(p => p.lines.map(l => ({ words: l.words.filter(q => q.confidence > 12).map(q => ({ t: q.text, c: q.confidence, x: q.bbox.x0, y: q.bbox.y0, w: q.bbox.x1 - q.bbox.x0, h: q.bbox.y1 - q.bbox.y0 })) })).filter(l => l.words.length)).filter(p => p.length);
 }
 
 export const canSpeak = 'speechSynthesis' in window;

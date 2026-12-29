@@ -4,20 +4,24 @@ export const items = new Map();       // المجلدات والدفاتر وا�
 const mem = { items: new Map(), inks: new Map(), blobs: new Map(), dirty: new Map(), thumbs: new Map() };
 let db = null;
 export let localOK = true;
+export const durable = () => !!db;           // كل قراءة من التخزين ترجع نسخة جديدة
 
-const connect = () => new Promise((ok, no) => {
-  const r = indexedDB.open('daftari', 1);
+const connect1 = ms => new Promise((ok, no) => {
+  const r = indexedDB.open('daftari', 1); let late = false;
   r.onupgradeneeded = () => { for (const s of Object.keys(mem)) r.result.createObjectStore(s, { keyPath: s === 'dirty' ? 'k' : 'id' }); };
-  r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); }; r.onerror = () => no(r.error);
-  setTimeout(() => no(new Error('timeout')), 6000);
+  r.onsuccess = () => { if (late) return r.result.close(); r.result.onversionchange = () => r.result.close(); ok(r.result); }; r.onerror = () => no(r.error);
+  setTimeout(() => { late = true; no(new Error('timeout')); }, ms);
 });
+// Safari أحيانًا يعلّق أول فتح للتخزين، والمحاولة الثانية تنجح
+async function connect() { let err; for (const ms of [2500, 4000, 8000]) { try { indexedDB.databases?.().catch(() => {}); return await connect1(ms); } catch (e) { err = e; if (e?.message !== 'timeout') break; } } throw err; }
+const opened = {}; opened.p = new Promise(r => (opened.go = r));      // أي حفظ أو قراءة ينتظر فتح التخزين، حتى ما يضيع شي
 export async function open() {
   try { db = await connect(); } catch (e) { console.warn('IndexedDB', e); db = null; localOK = false; }
-  for (const it of await all('items')) items.set(it.id, it);
+  opened.go(); for (const it of await all('items')) items.set(it.id, it);
 }
 // الآيباد أحيانًا يقطع الاتصال بالتخزين بعد الخروج من التطبيق (مثل فتح نافذة اختيار الملفات)، فنعيد الاتصال ونكرر العملية
 let again = null;
-async function op(s, mode, f) {
+async function op(s, mode, f, once) {
   const go = () => new Promise((ok, no) => {
     const t = db.transaction(s, mode), r = f(t.objectStore(s)); let v;
     r.onsuccess = () => { v = r.result; if (mode === 'readonly') ok(v); };
@@ -26,17 +30,17 @@ async function op(s, mode, f) {
   try { return await go(); }
   catch (e) {
     if (e?.name === 'QuotaExceededError') { emit('full'); throw e; }
-    if (e?.name === 'DataCloneError' || e?.name === 'DataError') throw e;
+    if (once || e?.name === 'DataCloneError' || e?.name === 'DataError') throw e;
     console.warn('retry', e); const old = db;
     again ||= (async () => { try { old.close(); } catch {} db = await connect(); })().finally(() => (again = null));
     await again; return go();
   }
 }
-export async function put(s, v) { if (!db) { mem[s].set(v.id ?? v.k, v); return; } await op(s, 'readwrite', o => o.put(v)); }
-export const get = async (s, id) => db ? op(s, 'readonly', o => o.get(id)) : mem[s].get(id);
-export const keys = async s => db ? op(s, 'readonly', o => o.getAllKeys()) : [...mem[s].keys()];
-export const del = async (s, id) => db ? op(s, 'readwrite', o => o.delete(id)) : mem[s].delete(id);
-export const all = async s => db ? op(s, 'readonly', o => o.getAll()) : [...mem[s].values()];
+export async function put(s, v) { await opened.p; if (!db) { mem[s].set(v.id ?? v.k, v); return; } await op(s, 'readwrite', o => o.put(v)); }
+export const get = async (s, id) => (await opened.p, db) ? op(s, 'readonly', o => o.get(id)) : mem[s].get(id);
+export const keys = async s => (await opened.p, db) ? op(s, 'readonly', o => o.getAllKeys()) : [...mem[s].keys()];
+export const del = async (s, id) => (await opened.p, db) ? op(s, 'readwrite', o => o.delete(id)) : mem[s].delete(id);
+export const all = async s => (await opened.p, db) ? op(s, 'readonly', o => o.getAll()) : [...mem[s].values()];
 
 let markN = 0;
 export async function mark(k) { await put('dirty', { k, u: Date.now() + '.' + ++markN }); emit('dirty'); }
@@ -73,6 +77,12 @@ export async function putBlob(blob, name = '', data) {
   await put('blobs', { id, data, type: blob.type, name, size: data.byteLength });
   await mark('b:' + id);
   return id;
+}
+// الملف الكبير ينحفظ كما هو على القرص بدون ما يمر بالذاكرة، ونتأكد إنه ينقرأ
+export async function putFile(file, name, type) {
+  const id = uid(), data = new Blob([file], { type }); await op('blobs', 'readwrite', o => o.put({ id, data, type, name, size: data.size }), true);
+  try { const r = (await get('blobs', id)).data; if (r.size !== file.size || !(await r.slice(-64).arrayBuffer()).byteLength) throw new Error('short'); } catch (e) { await del('blobs', id).catch(() => {}); throw e; }
+  await mark('b:' + id); return id;
 }
 let remoteBlob = null;
 export const setRemoteBlob = f => (remoteBlob = f);

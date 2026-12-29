@@ -5,7 +5,7 @@ import * as Sync from './sync.js';
 import * as Cards from './cards.js';
 import * as Tasks from './tasks.js';
 import { open as openNote, paperForm } from './editor.js';
-import { $, el, btn, icon, on, menu, dialog, ask, sure, toast, pref, prefs, fmtDate, fmtSize, uid } from './util.js';
+import { $, el, btn, icon, on, menu, dialog, ask, sure, toast, pref, prefs, fmtDate, fmtSize, uid, busy } from './util.js';
 
 export const COLORS = ['#9c3d2e', '#2f5d50', '#d79a3c', '#31476b', '#7a4b6d', '#c46a3a', '#5b6b3a', '#3e3a39'];
 const PT = ['', '<circle cx="66" cy="112" r="46"/><circle cx="18" cy="130" r="30" fill="#fff" opacity=".45"/>', '<path d="M0 92q12-12 25 0t25 0 25 0 25 0v45H0z"/><path d="M0 108q12-12 25 0t25 0 25 0 25 0v30H0z" fill="#fff" opacity=".4"/>', '<path d="M-10 134 100 60v22L-10 156zM-10 100 100 26v10L-10 110z"/>', Array.from({ length: 35 }, (_, i) => `<circle cx="${8 + (i % 5) * 20}" cy="${10 + (i / 5 | 0) * 20}" r="4.500"/>`).join(''), '<path d="M50 74l9 19 21 3-15 15 4 21-19-10-19 10 4-21-15-15 21-3z"/>'];
@@ -15,7 +15,7 @@ export function cover(cv = {}, name = '', cls = '') {
   if (name && cls) c.append(el('div', { class: 'lb', dir: 'auto' }, name)); return c;
 }
 const count = (n, one, two, few, many) => n === 1 ? one : n === 2 ? two : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
-const VERSION = 7;
+const VERSION = 8;
 let sec = prefs.sec || 'all', folder = null, q = '', deck = null;
 const DOC = new Set(['note', 'folder', 'file']);
 const lib = $('#library'), grid = $('#grid');
@@ -95,8 +95,15 @@ export function openItem(i) {
 }
 async function getFile(i) { const b = await S.getBlob(i.b).catch(() => null); if (!b) { toast('الملف غير موجود على هذا الجهاز.'); return; } return IO.saveFile(i.name, new Blob([b.data], { type: b.type })); }
 async function showFile(i) {
+  if (IO.isMedia({ name: i.name, type: i.mime || '' })) return playFile(i);
   const r = await dialog(i.name, el('p', {}, `${fmtSize(i.size)}، أضيف ${fmtDate(i.created)}. هذا النوع ينحفظ كما هو، ولا يمكن الكتابة عليه. للكتابة فوقه احفظه من برنامجه بصيغة PDF ثم استورده.`), [{ label: 'إغلاق', value: null }, { label: 'تنزيل الملف', main: true, value: 1 }]);
   if (r) getFile(i);
+}
+async function playFile(i) {
+  const b = await S.getBlob(i.b).catch(() => null); if (!b) return toast('الملف غير موجود على هذا الجهاز.');
+  const type = IO.mediaType(i.name, b.type), u = URL.createObjectURL(new Blob([b.data], { type })), v = el(/^audio/.test(type) ? 'audio' : 'video', { controls: true, playsInline: true, preload: 'auto', class: 'big' }); v.setAttribute('playsinline', ''); v.src = u;
+  const r = await dialog(i.name, el('div', { class: 'form' }, v), [{ label: 'إغلاق', value: null }, { label: 'تنزيل', value: 'dl' }, { label: 'حطه في دفتر', main: true, value: 'note' }]); v.pause(); v.removeAttribute('src'); URL.revokeObjectURL(u);
+  if (r === 'dl') getFile(i); if (r === 'note') { busy('أجهّز الدفتر…'); try { const q = { b: i.b, ...(await IO.mediaInfo(i.b, i.name, type, true)) }; openItem(await IO.mediaNote(q, i.name, i.parent)); } catch (e) { console.warn(e); toast(IO.mediaErr(e)); } busy(); }
 }
 function itemMenu(a, i) {
   if (i.tr) return menu(a, [{ icon: 'restore', label: 'استرجاع', run() { i.tr = 0; S.saveItem(i); } }, { icon: 'trash', label: 'حذف نهائي', danger: true, run: async () => { if (await sure('حذف نهائي؟', `«${i.name}» ${i.t === 'folder' ? 'وكل ما بداخله ' : ''}ينمسح من كل أجهزتك وما يمكن استرجاعه.`)) S.destroy(i); } }]);

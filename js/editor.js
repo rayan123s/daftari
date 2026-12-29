@@ -4,16 +4,17 @@ import * as K from './ink.js';
 import * as IO from './io.js';
 import { pull } from './sync.js';
 import * as A from './audio.js';
+import { Tiles } from './tiles.js';
 import * as Tr from './trans.js';
 import * as St from './stickers.js';
 import { fromInk } from './cards.js';
 import { add as addTask } from './tasks.js';
 import { $, el, btn, icon, on, clamp, uid, toast, pop, menu, dialog, ask, sure, prefs, pref } from './util.js';
 
-const GAP = 22, MX = .12, MY = .4;
-let note = null, pages = [], view = { s: 1, x: 0, y: 0 }, base = { ...view }, vw = 1, vh = 1, topY = 0, dpr = 2, onClose;
+const GAP = 22;
+let note = null, pages = [], view = { s: 1, x: 0, y: 0 }, vw = 1, vh = 1, topY = 0, dpr = 2, onClose;
 let undo = [], redo = [], sel = null, cur = null, editing = null, hidden = null, laser = [], clip = null, session = 0;
-const root = $('#editor'), stage = $('#stage'), scene = $('#scene'), live = $('#live'), sg = scene.getContext('2d'), lg = live.getContext('2d');
+const root = $('#editor'), stage = $('#stage'), scene = $('#scene'), live = $('#live'), lg = live.getContext('2d');
 
 // ——— إعدادات الأدوات ———
 const PALETTE = [K.INK, '#c0392b', '#2f7d5f', '#d79a3c', '#2f5fa8', '#c46a3a', '#7a4b8d', '#8a7d74'];
@@ -34,7 +35,7 @@ export async function open(it, close) {
 export async function close() {
   if (!note) return;
   commitText(); closeVid(); Tr.reset(); A.closePlayer(); await A.stop(); const dead = deadMedia(); await flush(); if (dead.length) S.dropBlobs(dead).catch(console.warn); for (const p of pages) dropBg(p);
-  const done = onClose; note = null; pages = []; root.hidden = true; $('#library').hidden = false; done?.();
+  const done = onClose; note = null; pages = []; tiles.free(); root.hidden = true; $('#library').hidden = false; done?.();
 }
 export const current = () => note;
 
@@ -42,17 +43,17 @@ function layout(fresh) {
   const old = new Map(fresh ? [] : pages.map(p => [p.m.i, p])); let y = 0;
   pages = note.pages.map(m => { const p = old.get(m.i) || { m, objs: null }; old.delete(m.i); p.m = m; p.x = -m.w / 2; p.y = y; y += m.h + GAP; return p; });
   for (const p of old.values()) dropBg(p);
+  wide = Math.max(...pages.map(p => p.m.w));
 }
+let wide = 1, left = 0;
 function measure() {
   const r = stage.getBoundingClientRect(); if (!r.width) return false;
   topY = r.top; vw = r.width; vh = r.height; dpr = Math.min(3, devicePixelRatio || 1);
-  while (vw * (1 + 2 * MX) * vh * (1 + 2 * MY) * dpr * dpr > 15.5e6) dpr *= .95;
-  scene.width = vw * (1 + 2 * MX) * dpr; scene.height = vh * (1 + 2 * MY) * dpr;
-  Object.assign(scene.style, { width: vw * (1 + 2 * MX) + 'px', height: vh * (1 + 2 * MY) + 'px', left: -MX * vw + 'px', top: -MY * vh + 'px', transformOrigin: `${MX * vw}px ${MY * vh}px` });
+  left = r.left; tiles.size(vw, vh, dpr);
   live.width = vw * dpr; live.height = vh * dpr;
   return true;
 }
-const maxW = () => Math.max(...pages.map(p => p.m.w));
+const maxW = () => wide;
 const fitS = () => Math.min((vw - (vw > 700 ? 48 : 12)) / maxW(), 2);
 export function goTo(i, reset) {
   const p = pages[clamp(i, 0, pages.length - 1)]; if (!p) return; if (reset) view.s = fitS();
@@ -68,88 +69,102 @@ function zoomAt(k, px, py) { const s = clamp(view.s * k, .25, 9); const r = s / 
 
 // ——— العرض ———
 let raf = 0, settleT = 0;
+const pageIx = y => { let a = 0, b = pages.length - 1; while (a < b) { const m = (a + b) >> 1; if (pages[m].y + pages[m].m.h + GAP > y) b = m; else a = m + 1; } return a; };   // أول صفحة تنتهي بعد هذا الموضع
+function between(y0, y1) { const o = []; for (let i = pageIx(y0); i < pages.length && pages[i].y < y1; i++) if (pages[i].y + pages[i].m.h > y0) o.push(pages[i]); return o; }
+const tiles = new Tiles(scene, (g, r) => { for (const p of between(r[1], r[3])) drawPage(g, p, [r[0] - p.x, r[1] - p.y, r[2] - p.x, r[3] - p.y]); }, () => { const l = pages[pages.length - 1]; return l ? [-wide / 2, 0, wide / 2, l.y + l.m.h] : [0, 0, 1, 1]; });
 function moved() {
   bound(); if (!raf) raf = requestAnimationFrame(() => { raf = 0; place(); });
-  clearTimeout(settleT); settleT = setTimeout(render, 140);
+  clearTimeout(settleT); settleT = setTimeout(rest, 120);
 }
-function settle(ms) { clearTimeout(settleT); place(); if (ms) settleT = setTimeout(render, ms); else render(); }
+function settle(ms) { clearTimeout(settleT); place(); if (ms) settleT = setTimeout(rest, ms); else rest(); }
 function place() {
-  if (!note) return;
-  const r = view.s / base.s, dx = view.x - base.x * r, dy = view.y - base.y * r;
-  scene.style.transform = `translate(${dx}px,${dy}px) scale(${r})`;
-  if (Math.abs(view.y - base.y) > MY * vh * .8 && Math.abs(r - 1) < .001) render();
-  overlay(); chrome();
+  if (!note) return; const r = vis(0, .7); for (const p of between(r[1], r[3])) need(p);
+  tiles.move(view); if (sel || cur || laser.length || inked) overlay(); chrome(); bgQueue();
 }
+function rest() { if (!note) return; tiles.rest(view); bgQueue(); trim(); Tr.seen(); }
 const vis = (mx, my) => { const s = view.s; return [(-mx * vw - view.x) / s, (-my * vh - view.y) / s, (vw * (1 + mx) - view.x) / s, (vh * (1 + my) - view.y) / s]; };
 const inView = (p, r) => p.y < r[3] && p.y + p.m.h > r[1];
-function render() {
-  if (!note) return;
-  base = { ...view }; scene.style.transform = 'none';
-  sg.setTransform(1, 0, 0, 1, 0, 0); sg.clearRect(0, 0, scene.width, scene.height); worldT(sg, MX * vw, MY * vh);
-  const r = vis(MX, MY);
-  for (const p of pages) if (inView(p, r)) { need(p); drawPage(sg, p, [r[0] - p.x, r[1] - p.y, r[2] - p.x, r[3] - p.y]); }
-  bgQueue(); chrome(); trim(); Tr.seen();
-}
-const worldT = (g, ox = 0, oy = 0, v = view) => g.setTransform(v.s * dpr, 0, 0, v.s * dpr, (v.x + ox) * dpr, (v.y + oy) * dpr);
+const pageR = p => [p.x, p.y, p.x + p.m.w, p.y + p.m.h], onPage = (p, b) => [b[0] + p.x - 2, b[1] + p.y - 2, b[2] + p.x + 2, b[3] + p.y + 2];
+function render(p) { if (!note) return; tiles.dirty(p?.m ? pageR(p) : null); if (!p?.m) rest(); }
+const worldT = (g, v = view) => g.setTransform(v.s * dpr, 0, 0, v.s * dpr, v.x * dpr, v.y * dpr);
 const isDark = p => p.m.c === 'dark' && !p.m.b;
 function drawPage(g, p, c) {
   const m = p.m; g.save(); g.translate(p.x, p.y);
   g.beginPath(); g.rect(Math.max(0, c[0]), Math.max(0, c[1]), Math.min(m.w, c[2]) - Math.max(0, c[0]), Math.min(m.h, c[3]) - Math.max(0, c[1])); g.clip();
   K.drawPaper(g, m);
   if (p.bg) g.drawImage(p.bg, 0, 0, m.w, m.h);
-  if (p.rg && p.rgs === base.s) g.drawImage(p.rg, ...p.rgr);
-  const im = Tr.showing() && p.objs?.some(o => o.k === 'i'); if (!im) Tr.draw(g, p);
+  if (p.rg && p.rgs > p.bs) g.drawImage(p.rg, ...p.rgr);
+  const im = Tr.showing() && p.objs?.some(o => o.k === 'i'); if (!im) Tr.draw(g, p, c);
   const d = isDark(p);
-  if (p.objs) for (const o of p.objs) if (!hidden?.has(o.i) && K.hitBB(K.bbox(o), c)) { const f = A.ghost(o); if (f) { g.save(); g.globalAlpha = .14; } K.drawObj(g, o, d, id => IO.image(id, () => later())); if (f) g.restore(); }
-  if (im) Tr.draw(g, p);
+  if (p.objs) for (const o of p.objs) if (!hidden?.has(o.i) && K.hitBB(K.bbox(o), c)) { const f = A.ghost(o); if (f) { g.save(); g.globalAlpha = .14; } K.drawObj(g, o, d, id => IO.image(id, () => later(p))); if (f) g.restore(); }
+  if (im) Tr.draw(g, p, c);
   g.restore();
 }
-let laterT; const later = () => { clearTimeout(laterT); laterT = setTimeout(render, 30); };
-function redraw(p, bb) {                       // يعيد رسم المستطيل المتغير فقط
-  if (!bb || Math.abs(view.s - base.s) > 1e-6) return render();
-  worldT(sg, MX * vw, MY * vh, base); drawPage(sg, p, [bb[0] - 2, bb[1] - 2, bb[2] + 2, bb[3] + 2]);
-}
+const lateP = new Set(); let laterT; const later = p => { lateP.add(p); laterT ||= setTimeout(() => { laterT = 0; for (const q of lateP) if (pages.includes(q)) render(q); lateP.clear(); }, 16); };
+function redraw(p, bb) { if (bb) tiles.dirty(onPage(p, bb), true); else render(p); }      // يعيد رسم المستطيل المتغير فقط
 async function need(p) {
   if (p.objs || p.loading) return; p.loading = true; const n = note, s = session;
-  try { if (n._want?.[p.m.i]) await Promise.race([pull(n, p.m.i), new Promise(r => setTimeout(r, 5000))]).catch(() => {}); const o = await S.loadInk(p.m.i); if (s === session) { p.objs = o; later(); } } finally { p.loading = false; }
+  try { if (n._want?.[p.m.i]) await Promise.race([pull(n, p.m.i), new Promise(r => setTimeout(r, 5000))]).catch(() => {}); const o = await S.loadInk(p.m.i); if (s === session) { p.objs = o; if (o.length || Tr.showing()) later(p); } } finally { p.loading = false; }
 }
-function trim() { const r = vis(2, 4); for (const p of pages) if (!inView(p, r) && !pend.has(p)) { dropBg(p); if (p.objs && pages.length > 30 && !inHist(p)) p.objs = null; } }
-const inHist = p => undo.some(h => h.p === p) || redo.some(h => h.p === p);
-function dropBg(p) { if (p.bg) p.bg.width = 0; if (p.rg) p.rg.width = 0; p.bg = p.rg = null; p.bs = 0; }
+function trim() {
+  const r = vis(0, 5); if (pages.length > 30) for (const p of pages) if (p.objs && !inView(p, r) && !pend.has(p) && !inHist(p) && cur?.p !== p && sel?.p !== p && editing?.p !== p) p.objs = null;
+  // صور الصفحات كبيرة، فنحتفظ بالأقرب فقط
+  const c = (vh / 2 - view.y) / view.s, v = vis(0, .2), have = pages.filter(p => p.bg).sort((a, b) => Math.abs(a.y + a.m.h / 2 - c) - Math.abs(b.y + b.m.h / 2 - c)); let sum = 0;
+  for (const p of have) { sum += p.bg.width * p.bg.height; if (sum > 26e6 && !inView(p, v)) dropBg(p); }
+}
+const inHist = p => undo.some(h => h.p === p || h.q === p) || redo.some(h => h.p === p || h.q === p);
+function dropBg(p) { IO.free(p.bg); IO.free(p.rg); p.bg = p.rg = null; p.bs = 0; }
 
-// خلفيات PDF: نسخة كاملة، ومعها قص حاد عند التكبير العالي
-let bgBusy = false, bgAgain = false;
+// خلفيات PDF تنرسم على خيط مستقل: الأقرب للنظر أولًا، ثم الصفحة اللي بعدها. ومعها قص حاد عند التكبير العالي.
+let bgBusy = null;
+const bgT = p => Math.min(view.s * dpr, Math.sqrt(5.5e6 / (p.m.w * p.m.h)));
+function bgNext() {
+  const r = vis(0, .15), mid = (r[1] + r[3]) / 2, far = vis(0, 1.1), miss = p => p.m.b && !p.miss && (!p.bg || p.bs < bgT(p) * .9), by = (a, b) => Math.abs(a.y + a.m.h / 2 - mid) - Math.abs(b.y + b.m.h / 2 - mid);
+  return between(r[1], r[3]).filter(miss).sort(by)[0] || between(far[1], far[3]).filter(miss).sort(by)[0];
+}
 async function bgQueue() {
-  if (bgBusy) { bgAgain = true; return; } bgBusy = true; const ses = session;
+  if (bgBusy) { const p = bgBusy.p; if (p && !inView(p, vis(0, 1.5))) IO.stopBg(bgBusy.key); return; }
+  if (!bgNext() && !sharpNext()) return; const ses = session;
   try {
-    const r = vis(0, .5), mid = (r[1] + r[3]) / 2;
-    const list = pages.filter(p => p.m.b && inView(p, r)).sort((a, b) => Math.abs(a.y + a.m.h / 2 - mid) - Math.abs(b.y + b.m.h / 2 - mid));
-    for (const p of list) {
-      if (ses !== session) break;
-      const m = p.m, cap = Math.sqrt(5.5e6 / (m.w * m.h)), want = view.s * dpr, t = Math.min(want, cap);
-      if (!p.bg || p.bs < t * .9) { const c = await IO.renderBg(m, t).catch(e => { console.warn(e); return null; }); if (ses !== session) break; if (c) { if (p.bg) p.bg.width = 0; p.bg = c; p.bs = t; p.miss = 0; render2(p); } else if (!p.miss) { p.miss = 1; toast('هذه الصفحة غير موجودة على الجهاز بعد. اتصل بالإنترنت لتنزيلها.'); } }
-      if (want > cap * 1.15) {
-        const v = vis(0, 0), a = Math.max(0, v[0] - p.x), b = Math.max(0, v[1] - p.y), rc = [a, b, Math.min(m.w, v[2] - p.x) - a, Math.min(m.h, v[3] - p.y) - b], s = view.s;
-        if (rc[2] > 1 && rc[3] > 1 && !(p.rgs === s && p.rgr && rc.every((x, i) => Math.abs(x - p.rgr[i]) < 1))) { const c = await IO.renderBg(m, want, rc).catch(() => null); if (c && ses === session) { if (p.rg) p.rg.width = 0; p.rg = c; p.rgr = rc; p.rgs = s; render2(p); } }
+    for (;;) {
+      if (ses !== session || !note) break; const p = bgNext();
+      if (p) {
+        const t = bgT(p), me = bgBusy = { p, key: uid() }, c = await IO.renderBg(p.m, t, null, me.key).catch(e => { if (e?.name === 'RenderingCancelledException') return 0; console.warn(e); return null; });
+        if (ses !== session || !pages.includes(p)) { IO.free(c); continue; }
+        if (c) { IO.free(p.bg); p.bg = c; p.bs = t; render(p); trim(); } else if (c === null) { p.miss = 1; setTimeout(() => (p.miss = 0), 20000); if (inView(p, vis(0, 0))) toast('تعذر عرض هذه الصفحة. لو الدفتر من جهاز ثاني، اتصل بالإنترنت لتنزيلها.'); }
+        continue;
       }
+      const q = sharpNext(); if (!q) break; const [z, rc, want] = q, key = uid(); bgBusy = { p: z, key };
+      const c = await IO.renderBg(z.m, want, rc, key).catch(() => null); if (ses !== session || !pages.includes(z)) { IO.free(c); continue; }
+      if (c) { IO.free(z.rg); z.rg = c; z.rgr = rc; z.rgs = want; tiles.dirty(onPage(z, [rc[0], rc[1], rc[0] + rc[2], rc[1] + rc[3]])); } else { z.rgr = rc; z.rgs = want; }
     }
-  } finally { bgBusy = false; if (bgAgain) { bgAgain = false; bgQueue(); } }
+  } finally { bgBusy = null; }
 }
-function render2(p) { if (Math.abs(view.s - base.s) < 1e-6) { worldT(sg, MX * vw, MY * vh, base); const r = vis(1, 1); drawPage(sg, p, [r[0] - p.x, r[1] - p.y, r[2] - p.x, r[3] - p.y]); } }
+function sharpNext() {
+  const want = view.s * dpr, v = vis(0, 0); if (Math.abs(view.s / (tiles.cur?.s || 1) - 1) > 1e-6) return null;
+  for (const p of between(v[1], v[3])) {
+    if (!p.m.b || !p.bg || want <= Math.sqrt(5.5e6 / (p.m.w * p.m.h)) * 1.15) continue; const m = p.m, cut = k => { const e = vis(k, k), a = Math.max(0, e[0] - p.x), b = Math.max(0, e[1] - p.y); return [a, b, Math.min(m.w, e[2] - p.x) - a, Math.min(m.h, e[3] - p.y) - b]; }, n = cut(0), h = p.rgr;
+    if (n[2] < 2 || n[3] < 2 || (h && Math.abs(p.rgs / want - 1) < .02 && n[0] >= h[0] - 1 && n[1] >= h[1] - 1 && n[0] + n[2] <= h[0] + h[2] + 1 && n[1] + n[3] <= h[1] + h[3] + 1)) continue;
+    return [p, cut(.2), want];
+  }
+  return null;
+}
 
+const last = {}, put = (q, t) => { if (last[q] !== t) $(q).textContent = last[q] = t; };
 // عناصر الواجهة التي تتبع الصفحات
 function chrome() {
   if (!note) return;
-  const mid = (vh * .4 - view.y) / view.s; let i = pages.findIndex(p => p.y + p.m.h + GAP > mid); if (i < 0) i = pages.length - 1;
+  const mid = (vh * .4 - view.y) / view.s; const i = pageIx(mid);
   if (note._lp !== i) { note._lp = i; clearTimeout(chrome.t); const n = note; chrome.t = setTimeout(() => S.saveItem(n, false), 1500); }
-  $('#pageno').textContent = `${i + 1} / ${pages.length}`; $('#zoom').textContent = Math.round(view.s / fitS() * 100) + '%';
+  put('#pageno', `${i + 1} / ${pages.length}`); put('#zoom', Math.round(view.s / fitS() * 100) + '%');
   const l = pages[pages.length - 1], b = $('#addpage'); b.style.transform = `translate(-50%,0) translate(${view.x}px,${(l.y + l.m.h) * view.s + view.y + 18}px)`;
   Tr.turned(); if (editing) placeText(); if (sel) placeBar(); if (vid) placeVid();
 }
 
 // ——— الطبقة الحيّة ———
+let inked = false;
 function overlay() {
-  lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, live.width, live.height); worldT(lg);
+  if (inked) { lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, live.width, live.height); } inked = !!(cur?.draw || sel || laser.length); if (!inked) return; worldT(lg);
   if (cur?.draw) { lg.save(); lg.translate(cur.p.x, cur.p.y); cur.draw(lg); lg.restore(); }
   if (sel) drawSel();
   if (laser.length) {
@@ -166,7 +181,7 @@ function commit(p, after, bb, hist = true) {
   const before = p.objs; p.objs = after; if (hist) { undo.push({ p, a: before, b: after }); if (undo.length > 300) undo.shift(); redo = []; }
   queue(p); redraw(p, bb); btns();
 }
-function queue(p) { clearTimeout(pend.get(p)); const n = note; pend.set(p, setTimeout(() => save(p, n), 350)); }
+function queue(p) { clearTimeout(pend.get(p)); const n = note; pend.set(p, setTimeout(() => save(p, n), 700)); }
 async function save(p, n) { clearTimeout(pend.get(p)); pend.delete(p); if (p.objs) try { await S.saveInk(n, p.m.i, p.objs); } catch (e) { console.warn(e); toast('تعذر الحفظ على الجهاز. افحص المساحة المتاحة.'); } }
 export const flush = () => Promise.all([...pend.keys()].map(p => save(p, note)));
 function step(from, to, key) {
@@ -180,7 +195,7 @@ function btns() { $('#undo').disabled = !undo.length; $('#redo').disabled = !red
 
 // ——— المؤشرات: القلم يكتب، الإصبع يحرّك ———
 const touches = new Map(); let pen = false, lastPen = 0, g = null, inert = 0, space = false, tapInfo = null, lastTap = 0;
-const xy = e => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+const xy = e => [e.clientX - left, e.clientY - topY];
 const world = (x, y) => [(x - view.x) / view.s, (y - view.y) / view.s];
 const pageAt = (wx, wy) => pages.find(p => wy >= p.y - GAP / 2 && wy < p.y + p.m.h + GAP / 2 && wx > p.x - 30 && wx < p.x + p.m.w + 30);
 
@@ -237,6 +252,9 @@ addEventListener('pointerup', e => up(e)); addEventListener('pointercancel', e =
 for (const t of ['touchstart', 'touchmove']) stage.addEventListener(t, e => { if (!e.target.closest('button,textarea,.selbar,.vid')) e.preventDefault(); }, { passive: false });
 for (const t of ['contextmenu', 'gesturestart', 'dblclick', 'selectstart']) stage.addEventListener(t, e => e.target.tagName !== 'TEXTAREA' && e.preventDefault());
 
+// Safari يزيح المنطقة لوحده عند التركيز على زر أو مربع نص، فنرجعها فورًا
+for (const e of [stage, root, $('#work'), document.body, document.documentElement]) (e === document.documentElement ? document : e).addEventListener('scroll', () => { if (!note || document.activeElement?.closest?.('dialog')) return; if (e.scrollTop) e.scrollTop = 0; if (e.scrollLeft) e.scrollLeft = 0; });
+
 function gest(live) { const a = [...touches.values()]; if (!a.length) { g = null; return; } g = { ...mid(a), live: !!live, h: [] }; }
 const mid = a => ({ x: a.reduce((s, t) => s + t.x, 0) / a.length, y: a.reduce((s, t) => s + t.y, 0) / a.length, d: a.length > 1 ? Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) : 0 });
 function pan(t) {
@@ -288,8 +306,8 @@ function ink(ctx, k, x, y, pr) {
       if (Math.hypot(nx - hx, ny - hy) > 3.2 / view.s) { hx = nx; hy = ny; arm(); }
     },
     draw(g) {
-      if (snap) { K.drawObj(g, { k: k === 'h' ? 'h' : 'l', c, w: k === 'h' ? w : w * .9, live: 1 }, dark, null, new Path2D(K.lineSvg(snap.pts, false, snap.z))); return; }
-      K.drawObj(g, { k, c, w, live: 1 }, dark, null, new Path2D(K.isLine(k) ? K.lineSvg(pts, true) : K.outlineSvg(K.outline(k, w, pts, sim))));
+      if (snap) { K.drawObj(g, { k: k === 'h' ? 'h' : 'l', c, w: k === 'h' ? w : w * .9, live: 1 }, dark, null, (K.linePath(snap.pts, false, snap.z))); return; }
+      K.drawObj(g, { k, c, w, live: 1 }, dark, null, K.isLine(k) ? K.linePath(pts, true) : K.outlinePath(K.outline(k, w, pts, sim)));
     },
     end() {
       const o = snap ? K.mkStroke(k === 'h' ? 'h' : 'l', c, k === 'h' ? w : w * .9, snap.pts, { ...(snap.z && { z: 1 }), ...(k === 'h' && { g: 1 }) }) : K.mkStroke(k, c, w, pts, sim ? { s: 1 } : {});
@@ -301,8 +319,7 @@ function ink(ctx, k, x, y, pr) {
 function add(p, o) {
   if (o.k !== 's') Object.assign(o, A.stamp());
   const a = [...p.objs, o]; undo.push({ p, a: p.objs, b: a }); redo = []; p.objs = a; queue(p); btns();
-  if (Math.abs(view.s - base.s) > 1e-6 || o.k === 'i') return render();
-  worldT(sg, MX * vw, MY * vh, base); sg.save(); sg.translate(p.x, p.y); sg.beginPath(); sg.rect(0, 0, p.m.w, p.m.h); sg.clip(); K.drawObj(sg, o, isDark(p), IO.image); sg.restore();
+  tiles.stamp(onPage(p, K.bbox(o)), g => { g.translate(p.x, p.y); g.beginPath(); g.rect(0, 0, p.m.w, p.m.h); g.clip(); K.drawObj(g, o, isDark(p), id => IO.image(id, () => later(p))); });
 }
 function erase(ctx, x, y) {
   const p = ctx.p, before = p.objs, { m, w, hl } = T.e, r = w / 2; let lx = x, ly = y;
@@ -316,7 +333,7 @@ function erase(ctx, x, y) {
     if (bb) { p.objs = out; redraw(p, bb); }
   };
   const mv = (nx, ny) => { const d = Math.hypot(nx - lx, ny - ly), n = Math.max(1, Math.ceil(d / r)); for (let i = 1; i <= n; i++) at(lx + (nx - lx) * i / n, ly + (ny - ly) * i / n); lx = nx; ly = ny; eraserDot = [(nx + p.x) * view.s + view.x, (ny + p.y) * view.s + view.y]; dot(); };
-  cur = { ...ctx, move: mv, end() { const a = p.objs; if (a !== before) { p.objs = before; commit(p, a, [0, 0, 0, 0]); } }, cancel() { p.objs = before; render(); } };
+  cur = { ...ctx, move: mv, end() { const a = p.objs; if (a !== before) { p.objs = before; commit(p, a, [0, 0, 0, 0]); } }, cancel() { p.objs = before; render(p); } };
   mv(x, y);
 }
 function shape(ctx, x, y) {
@@ -325,7 +342,7 @@ function shape(ctx, x, y) {
     let dx = nx - x, dy = ny - y; if (cur.alt && K.closedShape(k)) { const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = m * Math.sign(dx); dy = m * Math.sign(dy); }
     if (!K.closedShape(k)) { const d = Math.hypot(dx, dy); if (Math.abs(dy) < d * .035) dy = 0; if (Math.abs(dx) < d * .035) dx = 0; }
     pts = Math.hypot(dx, dy) > 4 ? K.shapePts(k, x, y, x + dx, y + dy) : null; },
-    draw(g) { if (pts) K.drawObj(g, { k: 'l', c, w }, isDark(p), null, new Path2D(K.lineSvg(pts, false, K.closedShape(k)))); },
+    draw(g) { if (pts) K.drawObj(g, { k: 'l', c, w }, isDark(p), null, (K.linePath(pts, false, K.closedShape(k)))); },
     end() { if (pts) add(p, K.mkStroke('l', c, w, pts, K.closedShape(k) ? { z: 1 } : {})); } };
 }
 
@@ -357,22 +374,34 @@ function allTapes(open) { for (const p of pages) if (p.objs?.some(o => o.k === '
 const mediaAt = (p, x, y) => [...(p.objs || [])].reverse().find(o => o.k === 's' && K.hits(o, x, y, 2));
 let vid = null;
 const hit = o => o.vid ? playVid(o) : (closeVid(), A.toggle(note, o));
-function closeVid() { if (!vid) return; vid.v.pause(); vid.box.remove(); vid.url && URL.revokeObjectURL(vid.url); vid.v.removeAttribute('src'); vid = null; }
+function closeVid() { if (!vid) return; vid.v.pause(); vid.box.remove(); for (const u of [vid.url, vid.pic]) u && URL.revokeObjectURL(u); vid.v.removeAttribute('src'); vid = null; }
 async function playVid(o) {
   const same = vid?.id === o.i; closeVid(); if (same) return; A.closePlayer();
-  const v = el('video', { controls: true, playsInline: true, autoplay: true }), box = el('div', { class: 'vid' }, v, btn('x', 'إغلاق المقطع', closeVid)), me = vid = { id: o.i, v, box }; v.load(); stage.append(box); placeVid();
-  const b = await S.getBlob(o.b).catch(() => null); if (vid !== me) return; if (!b) { closeVid(); return toast('هذا المقطع محفوظ على جهاز ثاني فقط.'); }
-  me.url = URL.createObjectURL(new Blob([b.data], { type: b.type })); v.onerror = () => vid === me && (closeVid(), toast('تعذر تشغيل المقطع.')); v.src = me.url; v.play().catch(() => {});
+  const v = el('video', { controls: true, playsInline: true, autoplay: true, preload: 'auto' }), go = el('button', { type: 'button', class: 'go', icon: 'play', 'aria-label': 'تشغيل المقطع', onclick: () => v.play().catch(() => {}) }), box = el('div', { class: 'vid wait' }, v, go, btn('x', 'إغلاق المقطع', closeVid)), me = vid = { id: o.i, v, box };
+  v.setAttribute('playsinline', ''); go.hidden = true; const pic = o.pb && IO.image(o.pb); if (pic) box.style.background = '#000'; v.load(); stage.append(box); placeVid();      // داخل اللمسة نفسها، حتى يسمح Safari بالتشغيل
+  const b = await S.getBlob(o.b).catch(e => { console.warn('vid', e); return null; }); if (vid !== me) return; if (!b) { closeVid(); return toast('هذا المقطع محفوظ على جهاز ثاني فقط.'); }
+  const pb = o.pb && await S.getBlob(o.pb).catch(() => null); if (vid !== me) return; if (pb) v.poster = me.pic = URL.createObjectURL(new Blob([pb.data], { type: pb.type }));
+  const src = t => { me.url && URL.revokeObjectURL(me.url); v.src = me.url = URL.createObjectURL(new Blob([b.data], { type: t })); }; let tries = 0;
+  const start = () => v.play().catch(e => { if (vid === me && e?.name === 'NotAllowedError') { box.classList.remove('wait'); go.hidden = false; } });
+  v.onerror = () => { if (vid !== me || !v.src) return; if (!tries++ && b.type !== 'video/mp4') { src('video/mp4'); return start(); } closeVid(); toast('الآيباد ما قدر يشغّل هذا المقطع. افتحه في تطبيق الصور، واحفظه من جديد ثم جرّب.'); };
+  v.onplaying = () => { box.classList.remove('wait'); go.hidden = true; if (!o.pb && !me.done) { me.done = 1; setTimeout(() => lateShot(v, o, me), 500); } }; v.onloadeddata = () => box.classList.remove('wait');
+  src(b.type); start();
+}
+// مقطع انحفظ بدون صورة: ناخذها أول ما يشتغل
+async function lateShot(v, o, me) {
+  if (vid !== me || !v.videoWidth) return; const k = Math.min(1, 1000 / Math.max(v.videoWidth, v.videoHeight)), c = el('canvas', { width: v.videoWidth * k, height: v.videoHeight * k }); let pic = null;
+  try { if (IO.grab(v, c.getContext('2d'), c)) pic = await new Promise(r => c.toBlob(r, 'image/jpeg', .82)); } catch (e) { console.warn(e); } if (!pic) return;
+  const pb = await S.putBlob(pic, 'صورة المقطع'), p = pages.find(p => p.objs?.some(x => x.i === o.i)); if (!p) return; await IO.imageReady(pb);
+  commit(p, p.objs.map(x => x.i === o.i ? { ...x, pb, h: x.w * v.videoHeight / v.videoWidth, d: x.d || Math.round(v.duration * 1000) || 0 } : x), null, false);
 }
 function placeVid() {
   for (const p of pages) { const o = p.objs?.find(o => o.i === vid.id); if (!o) continue; const s = view.s, w = Math.max(o.w * s, 260), h = w * o.h / o.w; vid.box.style.cssText = `left:${(o.x + p.x + o.w / 2) * s + view.x - w / 2}px;top:${(o.y + p.y + o.h / 2) * s + view.y - h / 2}px;width:${w}px;height:${h}px`; return; }
   if (pages.every(p => p.objs)) closeVid();
 }
 async function putMedia(r, sel1 = true) {
-  const [p, x, y] = await here(), pic = r.vid ? Math.min(1, p.m.w * .55 / r.vw, p.m.h * .45 / r.vh) : 0, w = pic ? r.vw * pic : 230, h = pic ? r.vh * pic : 56;
-  let top = clamp(y - h / 2, 0, Math.max(0, p.m.h - h)); const left = clamp(x - w / 2, 0, Math.max(0, p.m.w - w));
+  const [p, x, y] = await here(), o = IO.mediaObj(r, p.m, x, y), { w, h } = o; let top = o.y; const left = o.x;
   for (let n = 0; n < 40; n++) { const z = p.objs.find(o => K.isBox(o) && K.hitBB(K.bbox(o), [left, top, left + w, top + h])); if (!z) break; const t = K.bbox(z)[3] + 12; if (t + h > p.m.h) break; top = t; }
-  const o = { i: uid(), k: 's', b: r.b, n: r.n, d: r.d, x: left, y: top, w, h, ...(r.vid ? { vid: 1, ...(r.pb && { pb: r.pb }) } : { c: '#9c3d2c' }) };
+  o.y = top;
   if (r.pb) await IO.imageReady(r.pb); add(p, o);
   const sy = (o.y + p.y) * view.s + view.y; if (sy < 0 || sy + h * view.s > vh) { view.y += vh / 2 - sy - h * view.s / 2; bound(); settle(0); }
   if (sel1) { setTool('l'); select(p, [o]); }
@@ -380,13 +409,13 @@ async function putMedia(r, sel1 = true) {
 async function insertMedia(files) {
   const { busy } = await import('./util.js');
   for (const f of files) {
-    busy('أضيف ' + f.name);
+    busy(f.size > 3e7 ? 'أضيف المقطع، والكبير ياخذ شوي…' : 'أضيف ' + f.name);
     try { const r = await IO.addMedia(f); busy(); await putMedia(r); toast(r.vid ? 'انضاف المقطع. اضغطه ويشتغل.' : 'انضاف الصوت. اضغطه ويشتغل.'); }
-    catch (e) { console.warn(e); busy(); toast(e.name === 'TooBig' ? 'المقطع أكبر من 300 ميجا. قصّه أو صغّره، ثم جرّب.' : e.name === 'BadFormat' ? 'الآيباد ما يشغّل هذا النوع. جرّب MP3 أو M4A أو MP4.' : e.name === 'QuotaExceededError' ? 'مساحة الجهاز لا تكفي لهذا الملف.' : 'تعذر فتح هذا الملف. جرّب مرة ثانية.'); }
+    catch (e) { console.warn(e); busy(); toast(IO.mediaErr(e)); }
   }
 }
 const AUD = 'audio/*,.mp3,.m4a,.aac,.wav,.caf,.ogg,.flac';
-const mediaMenu = a => { commitText(); menu(a, [{ icon: 'mic', label: 'سجّل بصوتك', run: () => A.recordHere(note) }, { icon: 'sound', label: 'ملف صوت', run: async () => insertMedia(await IO.pick(AUD)) }, { icon: 'video', label: 'مقطع فيديو', run: async () => insertMedia(await IO.pick('video/*')) }]); };
+const mediaMenu = a => { commitText(); menu(a, [{ icon: 'mic', label: 'سجّل بصوتك', run: () => A.recordHere(note) }, { icon: 'sound', label: 'ملف صوت', run: async () => insertMedia(await IO.pick(AUD)) }, { icon: 'video', label: 'مقطع فيديو', run: async () => insertMedia(await IO.pick('video/*,.mp4,.mov,.m4v')) }]); };
 async function renameMedia(p, o) { const n = await ask('اسم الصوت', o.n || ''); if (n) { const q = { ...o, n }; commit(p, p.objs.map(x => x.i === o.i ? q : x)); select(p, [q]); } }
 // عند إغلاق الدفتر: نحذف ملفات الصوت والمقاطع اللي مسحها المستخدم، لأنها كبيرة
 function deadMedia() {
@@ -409,7 +438,7 @@ function lasso(ctx, x, y) {
     } };
 }
 function select(p, list) { sel = { p, ids: new Set(list.map(o => o.i)), list, bb: K.joinBB(list.map(K.bbox)), s: 1, dx: 0, dy: 0 }; placeBar(true); overlay(); }
-function clearSel() { if (!sel) return; sel = null; $('.selbar')?.remove(); if (hidden) { hidden = null; render(); } overlay(); }
+function clearSel() { if (!sel) return; const sel0 = sel; sel = null; const { p, bb } = sel0; $('.selbar')?.remove(); if (hidden) { hidden = null; redraw(p, bb); } overlay(); }
 const selBox = () => { const { bb, p, s, dx, dy } = sel, x = bb[0] + dx, y = bb[1] + dy; return [(x + p.x) * view.s + view.x, (y + p.y) * view.s + view.y, (bb[2] - bb[0]) * s * view.s, (bb[3] - bb[1]) * s * view.s]; };
 function onSel(x, y) { if (!sel) return false; const [a, b, w, h] = selBox(); return x > a - 14 && x < a + w + 24 && y > b - 14 && y < b + h + 24; }
 function drawSel() {
@@ -431,8 +460,8 @@ function drop(z) {
   hidden = null; const moved = z.list.map(o => K.transform(o, s, bb[0], bb[1], dx, dy)), rest = p.objs.filter(o => !ids.has(o.i));
   if (q && q !== p && q.objs) {
     const there = moved.map(o => K.transform(o, 1, 0, 0, p.x - q.x, p.y - q.y)), a = p.objs, a2 = q.objs, b2 = [...q.objs, ...there];
-    p.objs = rest; q.objs = b2; undo.push({ p, a, b: rest, q, a2, b2 }); redo = []; queue(p); queue(q); btns(); render(); select(q, there);
-  } else { const m = new Map(moved.map(o => [o.i, o])); commit(p, p.objs.map(o => m.get(o.i) || o)); select(p, moved); }
+    p.objs = rest; q.objs = b2; undo.push({ p, a, b: rest, q, a2, b2 }); redo = []; queue(p); queue(q); btns(); redraw(p, bb); redraw(q, K.joinBB(there.map(K.bbox))); select(q, there);
+  } else { const m = new Map(moved.map(o => [o.i, o])); commit(p, p.objs.map(o => m.get(o.i) || o), K.joinBB([bb, ...moved.map(K.bbox)])); select(p, moved); }
 }
 const named = (b, t) => { b.classList.add('named'); b.append(el('span', {}, t)); return b; };
 function placeBar(fresh) {
@@ -466,7 +495,7 @@ function paste(p, x, y) { if (!clip) return; const { bb } = clip, n = clip.list.
 function text(p, o, x, y) {
   const w = Math.min(300, p.m.w - 40), t = o || { i: uid(), k: 't', x: clamp(x - w / 2, 12, p.m.w - w - 12), y: y - T.t.fs * .8, w, fs: T.t.fs, c: T.t.c, v: '' };
   const ta = el('textarea', { id: 'textbox', dir: 'auto', value: t.v, spellcheck: false, placeholder: 'اكتب هنا' }); ta.setAttribute('aria-label', 'مربع نص');
-  editing = { p, t, ta, isNew: !o }; if (o) { hidden = new Set([o.i]); render(); }
+  editing = { p, t, ta, isNew: !o }; if (o) { hidden = new Set([o.i]); redraw(p, K.bbox(o)); }
   stage.append(ta); ta.addEventListener('input', placeText); placeText(); ta.focus({ preventScroll: true }); setTimeout(() => ta.focus({ preventScroll: true }), 30);
   ta.addEventListener('blur', () => setTimeout(() => editing?.ta === ta && commitText(), 150));
 }
@@ -476,8 +505,8 @@ function placeText() {
 }
 function commitText() {
   if (!editing) return; const { p, t, ta, isNew } = editing; editing = null; const v = ta.value.replace(/\s+$/, ''); ta.remove(); hidden = null; scrollTo(0, 0);
-  if (!v) { if (!isNew) commit(p, p.objs.filter(o => o.i !== t.i)); return; }
-  const n = { ...t, v }; if (isNew) add(p, n); else if (v !== t.v) commit(p, p.objs.map(o => o.i === t.i ? n : o)); render();
+  const bb = isNew ? null : K.bbox(t); if (!v) { if (!isNew) commit(p, p.objs.filter(o => o.i !== t.i), bb); return; }
+  const n = { ...t, v }; if (isNew) add(p, n); else if (v !== t.v) commit(p, p.objs.map(o => o.i === t.i ? n : o), K.joinBB([bb, K.bbox(n)])); else redraw(p, bb);
 }
 async function insertBlob(id, w, h) { const [p, x, y] = await here(), o = { i: uid(), k: 'i', b: id, w, h, x: clamp(x - w / 2, 0, p.m.w - w), y: clamp(y - h / 2, 0, p.m.h - h) }; await IO.imageReady(id); add(p, o); setTool('l'); select(p, [o]); }
 async function insertObjs(list, bb) { const [p, x, y] = await here(), n = list.map(o => K.transform(o, 1, 0, 0, x - (bb[0] + bb[2]) / 2, y - (bb[1] + bb[3]) / 2, false)); commit(p, [...p.objs, ...n]); setTool('l'); select(p, n); }
@@ -510,11 +539,12 @@ let io;
 function thumbs() {
   io?.disconnect(); const box = $('#thumbs'); const keep = new Map([...box.children].map(c => [c.dataset.i, $('img', c)?.src]));
   io = new IntersectionObserver(es => es.forEach(async e => { if (!e.isIntersecting) return; io.unobserve(e.target); const p = pages[e.target.dataset.n]; if (!p) return; const n = note; if (pend.has(p)) await save(p, note); const src = await IO.thumb(n, p.m).catch(() => ''); if (src) $('img', e.target).src = src; }), { root: box, rootMargin: '300px' });
+  const lazy = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { lazy.unobserve(e.target); e.target.make(); io.observe(e.target); } }), { root: box, rootMargin: '500px' }), one = io; one.stop = one.disconnect; one.disconnect = () => { lazy.disconnect(); one.stop(); };
   const only = $('#onlymarks').classList.contains('on');
   box.replaceChildren(...pages.map((p, i) => {
-    if (only && !p.m.m && !p.m.ti) return ''; const d = el('div', { class: 'th' + (i === note._lp ? ' on' : '') }, el('button', { class: 'thb', 'aria-label': 'صفحة ' + (i + 1), onclick() { goTo(i); box.querySelectorAll('.on').forEach(x => x.classList.remove('on')); d.classList.add('on'); } }, el('img', { alt: '', style: `aspect-ratio:${p.m.w}/${p.m.h}`, src: keep.get(p.m.i) || 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==' })),
+    if (only && !p.m.m && !p.m.ti) return ''; const d = el('div', { class: 'th' + (i === note._lp ? ' on' : ''), style: `--ar:${p.m.w}/${p.m.h}` }); d.make = () => d.append(el('button', { class: 'thb', 'aria-label': 'صفحة ' + (i + 1), onclick() { goTo(i); box.querySelectorAll('.on').forEach(x => x.classList.remove('on')); d.classList.add('on'); } }, el('img', { alt: '', style: `aspect-ratio:${p.m.w}/${p.m.h}`, src: keep.get(p.m.i) || 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==' })),
       el('div', { class: 'thf' }, el('span', {}, el('b', {}, i + 1), p.m.ti && el('em', { dir: 'auto' }, p.m.ti)), p.m.m && el('i', { class: 'mk', icon: 'mark' }), btn('more', 'خيارات الصفحة ' + (i + 1), e => pageMenu(e.currentTarget, i), 'ib sm')));
-    d.dataset.i = p.m.i; d.dataset.n = i; io.observe(d); return d;
+    d.dataset.i = p.m.i; d.dataset.n = i; lazy.observe(d); return d;
   }));
   if (only && !box.querySelector('.th')) box.replaceChildren(el('p', { class: 'none' }, 'ما عندك صفحات معلّمة. افتح خيارات أي صفحة واختر «علامة» أو «عنوان الصفحة».'));
   $('.th.on', box)?.scrollIntoView({ block: 'nearest' });
@@ -561,7 +591,7 @@ function options(a) {
     const g = pv.getContext('2d'); g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, 240, 55); g.fillStyle = '#fff'; g.fillRect(0, 0, 240, 55); const pts = [];
     for (let i = 0; i <= 40; i++) pts.push(20 + i * 5, 27 + Math.sin(i / 5) * 11, .25 + .5 * Math.sin(i / 40 * Math.PI));
     if (k === 'e') { g.fillStyle = '#c98f7c'; g.beginPath(); g.arc(120, 27, Math.min(26, c.w / 2), 0, 7); g.fill(); } else if (k === 't') { g.font = `${Math.min(40, c.fs)}px ${K.FONT}`; g.fillStyle = c.c; g.textAlign = 'center'; g.fillText('أبجد Abc', 120, 38); }
-    else if (k === 'sh') K.drawObj(g, { k: 'l', c: c.c, w: c.w }, false, null, new Path2D(K.lineSvg(K.shapePts(c.k, 70, 10, 170, 45), false, K.closedShape(c.k)))); else K.drawObj(g, K.mkStroke(k, c.c, c.w, pts), false);
+    else if (k === 'sh') K.drawObj(g, { k: 'l', c: c.c, w: c.w }, false, null, (K.linePath(K.shapePts(c.k, 70, 10, 170, 45), false, K.closedShape(c.k)))); else K.drawObj(g, K.mkStroke(k, c.c, c.w, pts), false);
   };
   const r = el('input', { type: 'range', id: 'width', min: 0, max: 100, value: Math.sqrt((c[key] - lo) / (hi - lo)) * 100, oninput() { c[key] = +(lo + (hi - lo) * (r.value / 100) ** 2).toFixed(2); saveT(); paint(); } }); r.setAttribute('aria-label', 'السماكة');
   const tick = (l, v, f) => el('label', { class: 'tick' }, el('input', { type: 'checkbox', checked: v, onchange: e => { f(e.target.checked); saveT(); } }), el('span', {}, l));
@@ -609,7 +639,7 @@ async function find() {
 }
 $('#findbtn').onclick = find; $('#mic').onclick = () => A.press(note);
 $('#orig').onclick = () => Tr.togglePage();
-Tr.setHost({ need, render: () => note && render(), pages: () => pages, page: () => pages[note?._lp || 0], refit,
+Tr.setHost({ need, render: p => note && render(p), pages: () => pages, page: () => pages[note?._lp || 0], refit,
   visible: () => { if (!note) return []; const r = vis(0, 0), m = pages[note._lp || 0]; return pages.filter(p => inView(p, r)).sort((a, b) => (b === m) - (a === m)); },
   screen: (p, x, y) => { const r = stage.getBoundingClientRect(), a = (x + p.x) * view.s + view.x + r.left, b = (y + p.y) * view.s + view.y + r.top; return { left: a, width: 0, top: b - 14, bottom: b + 14 }; },
   rect: (p, q) => { const r = stage.getBoundingClientRect(), y0 = (q[1] + p.y) * view.s + view.y + r.top, y1 = (q[3] + p.y) * view.s + view.y + r.top; return { left: (q[0] + p.x) * view.s + view.x + r.left, width: (q[2] - q[0]) * view.s, top: clamp(y0, r.top, innerHeight - 60), bottom: clamp(y1, r.top + 20, innerHeight - 20) }; },

@@ -55,7 +55,17 @@ export function lineSvg(pts, smooth, closed) {
 }
 export const isLine = k => k === 'h' || k === 'l';
 export function svgOf(o) { const p = points(o); return isLine(o.k) ? lineSvg(p, o.k === 'h' && !o.g, o.z) : outlineSvg(outline(o.k, o.w, p, o.s)); }
-const pathOf = o => { const c = C(o); return c.path ||= new Path2D(svgOf(o)); };
+// نبني المسار مباشرة بدون المرور بنص SVG، لأنه أخف بكثير
+export function outlinePath(ol) {
+  const p = new Path2D(), n = ol.length; if (n < 3) return p; p.moveTo(ol[0][0], ol[0][1]);
+  for (let i = 0; i < n; i++) { const a = ol[i], b = ol[(i + 1) % n]; p.quadraticCurveTo(a[0], a[1], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); } p.closePath(); return p;
+}
+export function linePath(q, smooth, closed) {
+  const p = new Path2D(), n = q.length; p.moveTo(q[0], q[1]); if (n === 3) { p.lineTo(q[0] + .1, q[1]); return p; }
+  for (let i = 3; i < n; i += 3) if (smooth && i + 3 < n) p.quadraticCurveTo(q[i], q[i + 1], (q[i] + q[i + 3]) / 2, (q[i + 1] + q[i + 4]) / 2); else p.lineTo(q[i], q[i + 1]);
+  if (closed) p.closePath(); return p;
+}
+const pathOf = o => { const c = C(o); if (!c.path) { const p = points(o); c.path = isLine(o.k) ? linePath(p, o.k === 'h' && !o.g, o.z) : outlinePath(outline(o.k, o.w, p, o.s)); } return c.path; };
 
 export function bbox(o) {
   const c = C(o); if (c.bb) return c.bb;
@@ -118,7 +128,7 @@ function drawMedia(g, o, img) {
     g.fill();
   };
   if (o.vid) {
-    const u = Math.min(o.w, o.h) / 160, im = o.pb && img?.(o.pb); g.save(); rr(g, 0, 0, o.w, o.h, 10 * u); g.clip(); g.fillStyle = '#2a1a12'; g.fillRect(0, 0, o.w, o.h); if (im) g.drawImage(im, 0, 0, o.w, o.h); g.restore();
+    const u = Math.min(o.w, o.h) / 160, im = o.pb && img?.(o.pb); g.save(); rr(g, 0, 0, o.w, o.h, 10 * u); g.clip(); g.fillStyle = im ? '#2a1a12' : '#c98f6b'; g.fillRect(0, 0, o.w, o.h); if (im) g.drawImage(im, 0, 0, o.w, o.h); else { g.fillStyle = '#fff6e8'; for (let x = 6 * u; x < o.w; x += 22 * u) for (const y of [6 * u, o.h - 16 * u]) if (y < o.h / 2 || !o.d || x > 70 * u) { rr(g, x, y, 12 * u, 10 * u, 2 * u); g.fill(); } } g.restore();
     knob(o.w / 2, o.h / 2, 26 * u, '#fffaf2f0', '#9c3d2c');
     if (o.d) { g.font = `600 ${13 * u}px ${FONT}`; const t = clock(o.d), w = g.measureText(t).width + 14 * u; g.fillStyle = '#000000a6'; rr(g, 8 * u, o.h - 30 * u, w, 22 * u, 6 * u); g.fill(); g.fillStyle = '#fff'; g.direction = 'ltr'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(t, 15 * u, o.h - 18.5 * u); }
   } else {
