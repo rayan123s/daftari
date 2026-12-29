@@ -15,7 +15,7 @@ export function cover(cv = {}, name = '', cls = '') {
   if (name && cls) c.append(el('div', { class: 'lb', dir: 'auto' }, name)); return c;
 }
 const count = (n, one, two, few, many) => n === 1 ? one : n === 2 ? two : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
-const VERSION = 8;
+const VERSION = 9;
 let sec = prefs.sec || 'all', folder = null, q = '', deck = null;
 const DOC = new Set(['note', 'folder', 'file']);
 const lib = $('#library'), grid = $('#grid');
@@ -86,6 +86,7 @@ function dropOn(e, id) {
   e.addEventListener('drop', v => { e.classList.remove('over'); const it = S.items.get(v.dataTransfer.getData('text/x-daftari')); if (it) { v.preventDefault(); v.stopPropagation(); moveTo(it, id); } });
 }
 function moveTo(it, id) { for (let f = S.items.get(id); f; f = S.items.get(f.parent)) if (f.id === it.id) return toast('ما ينفع تنقل المجلد داخل نفسه.'); it.parent = id; S.saveItem(it); toast(id ? `انتقل إلى ${S.items.get(id).name}` : 'انتقل إلى كل الدفاتر'); }
+on('openat', ({ note, page }) => { note._lp = page; openItem(note); });
 export function openItem(i) {
   if (i.tr) return toast('استرجعه أولًا حتى تفتحه.');
   if (i.t === 'folder') return go('folders', i.id);

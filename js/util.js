@@ -41,15 +41,18 @@ export function busy(msg) { const b = $('#busy'); b.hidden = !msg; if (msg) $('s
 
 // نافذة منبثقة بجانب زر
 let closePop = null;
+// مكانها: تحت الزر أو فوقه، وجنبه إذا كان الزر في شريط الأدوات العمودي
+export function sit(p, anchor) {
+  const a = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : anchor, w = p.offsetWidth, h = p.offsetHeight, X = Math.max(10, innerWidth - w - 10), Y = Math.max(10, innerHeight - h - 10);
+  if (anchor.side) { p.style.left = clamp(anchor.side > 0 ? a.right + 20 : a.left - w - 20, 10, X) + 'px'; p.style.top = clamp(a.top - 8, 10, Y) + 'px'; return; }
+  p.style.left = clamp(a.left + a.width / 2 - w / 2, 10, X) + 'px'; p.style.top = clamp(a.bottom + h + 12 < innerHeight ? a.bottom + 8 : a.top - h - 8, 10, Y) + 'px';
+}
 export const popOpen = () => !!closePop;
 export function pop(anchor, content, cls = '') {
   closePop?.();
   const p = el('div', { class: 'pop ' + cls }, content);
   document.body.append(p);
-  const a = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : anchor;
-  const w = p.offsetWidth, h = p.offsetHeight;
-  p.style.left = clamp(a.left + a.width / 2 - w / 2, 10, Math.max(10, innerWidth - w - 10)) + 'px';
-  p.style.top = (a.bottom + h + 12 < innerHeight ? a.bottom + 8 : a.top - h - 8 > 8 ? a.top - h - 8 : Math.max(10, innerHeight - h - 10)) + 'px';
+  sit(p, anchor);
   const out = e => { if (!p.contains(e.target)) { close(); if (anchor.contains?.(e.target)) { e.stopPropagation(); swallow(); } } };
   const swallow = () => addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); }, { capture: true, once: true });
   const key = e => e.key === 'Escape' && close();
@@ -71,9 +74,7 @@ export function menu(anchor, items) {
     box.append(b);
   }
   // المقاس يتغير بعد إضافة العناصر، فنعيد وضعها
-  const p = box.parentNode, a = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : anchor, w = p.offsetWidth, h = p.offsetHeight;
-  p.style.left = clamp(a.left + a.width / 2 - w / 2, 10, Math.max(10, innerWidth - w - 10)) + 'px';
-  p.style.top = clamp(a.bottom + h + 12 < innerHeight ? a.bottom + 8 : a.top - h - 8, 10, Math.max(10, innerHeight - h - 10)) + 'px';
+  sit(box.parentNode, anchor);
 }
 
 export function dialog(title, body, actions) {

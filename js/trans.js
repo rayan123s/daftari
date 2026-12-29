@@ -134,9 +134,9 @@ const shut = b => { void b; dispatchEvent(new KeyboardEvent('keydown', { key: 'E
 const act = (ic, t, f) => el('button', { type: 'button', class: 'soft', icon: ic, onclick: f }, t);
 const speak = t => M.canSpeak && act('sound', 'انطق', () => M.speak(t));
 const err = (c, e) => { console.warn(e); c.set(el('p', {}, 'تعذرت الترجمة. جرّب مرة ثانية.')); };
-async function saveCards(list) {
+async function saveCards(list, p = H.page()) {
   const N = 'مصطلحات مترجمة'; let d = [...S.items.values()].find(i => i.t === 'deck' && !i.tr && i.name === N); if (!d) d = S.newItem('deck', N, null, { cards: [], c: 3 });
-  const has = new Set(d.cards.map(c => c.q?.toLowerCase())), n = list.filter(x => !has.has(x.en.toLowerCase())); d.cards.push(...n.map(x => ({ i: uid(), q: x.en, a: x.ar }))); await S.saveItem(d);
+  const has = new Set(d.cards.map(c => c.q?.toLowerCase())), n = list.filter(x => !has.has(x.en.toLowerCase())); d.cards.push(...n.map(x => ({ i: uid(), q: x.en, a: x.ar, ...(p && H.id() && { s: { n: H.id(), p: p.m.i } }) }))); await S.saveItem(d);
   toast(n.length ? `انحفظت في بطاقات «${N}»` : 'محفوظة عندك من قبل.');
 }
 const clean = s => s.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9)]+$/g, '').replace(/['’]s$/, '');
@@ -175,9 +175,9 @@ export async function region(p, r) {
 // ——— النص وترجمته جنب الصفحة ———
 async function side() {
   if ($('#trp')) { closeSide(); return; } if (!await M.ensure()) return;
-  const body = el('div', { class: 'bd' }), P = el('aside', { id: 'trp' }, el('div', { class: 'ph' }, el('b', {}, 'النص وترجمته'), btn('x', 'إغلاق', closeSide)), body); $('#work').append(P); H.refit(); sideFill();
+  const body = el('div', { class: 'bd' }), P = el('aside', { id: 'trp' }, el('div', { class: 'ph' }, el('b', {}, 'النص وترجمته'), btn('x', 'إغلاق', closeSide)), body); $('#work').append(P); H.side(true); sideFill();
 }
-function closeSide() { $('#trp')?.remove(); H.refit(); }
+function closeSide() { $('#trp')?.remove(); H.side(false); }
 let sideP = null;
 async function sideFill() {
   const body = $('#trp .bd'), p = H.page(); if (!body) return; sideP = p; body.replaceChildren(el('p', { class: 'mut' }, 'أترجم…'));

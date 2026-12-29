@@ -32,9 +32,10 @@ async function start(note, place) {
   drawRec();
 }
 const now0 = r => r.acc + (r.on ? performance.now() - r.t0 : 0);
-export function stop() { if (!rec) return Promise.resolve(); const r = rec; r.acc = now0(r); r.on = false; rec = null; clearInterval(tick); bar.hidden = true; mic.classList.remove('rec'); const p = new Promise(ok => (r.done = ok)); if (r.mr.state !== 'inactive') r.mr.stop(); else finish(r); return p; }
+const unrec = () => { bar.hidden = true; bar.classList.remove('rec'); $('#work').before(bar); };
+export function stop() { if (!rec) return Promise.resolve(); const r = rec; r.acc = now0(r); r.on = false; rec = null; clearInterval(tick); unrec(); mic.classList.remove('rec'); const p = new Promise(ok => (r.done = ok)); if (r.mr.state !== 'inactive') r.mr.stop(); else finish(r); return p; }
 async function finish(r) {
-  if (r.fin) return; r.fin = 1; if (rec === r) { r.acc = now0(r); r.on = false; rec = null; clearInterval(tick); bar.hidden = true; mic.classList.remove('rec'); }
+  if (r.fin) return; r.fin = 1; if (rec === r) { r.acc = now0(r); r.on = false; rec = null; clearInterval(tick); unrec(); mic.classList.remove('rec'); }
   r.st.getTracks().forEach(t => t.stop()); r.wake?.release().catch(() => {});
   try { await Promise.all(r.saves); if (r.parts.length) { await keep(r.note, r.id, new Blob(r.parts, { type: r.type }), r.acc); if (r.place) await host.place(r.note.rec.at(-1), nameOf(r.note.rec.at(-1), r.note.rec.length - 1)); toast(r.place ? 'انحط التسجيل على الصفحة. اضغطه ويشتغل.' : 'انحفظ التسجيل', { label: 'تشغيل', run: () => play(r.note, r.note.rec.at(-1)) }); } }
   catch (e) { console.warn(e); toast('تعذر حفظ التسجيل. افحص مساحة الجهاز.'); }
@@ -54,8 +55,8 @@ export async function recover() {
   }
 }
 function drawRec() {
-  mic.classList.add('rec'); bar.hidden = false; const t = el('b', { class: 'tm' }, '0:00'), p = btn('pause', 'إيقاف مؤقت', () => { const r = rec; if (!r) return; if (r.on) { r.acc = now0(r); r.on = false; r.mr.pause(); } else { r.t0 = performance.now(); r.on = true; r.mr.resume(); } p.innerHTML = icon(r.on ? 'pause' : 'mic'); p.setAttribute('aria-label', r.on ? 'إيقاف مؤقت' : 'متابعة التسجيل'); d.classList.toggle('off', !r.on); }), d = el('i', { class: 'live' });
-  bar.replaceChildren(d, t, el('span', { class: 'hintx' }, 'اكتب عادي، وكتابتك تنربط بالصوت'), p, el('button', { class: 'main', type: 'button', icon: 'stop', onclick: stop }, 'إنهاء وحفظ'));
+  mic.classList.add('rec'); bar.classList.add('rec'); mic.before(bar); bar.hidden = false; const t = el('b', { class: 'tm' }, '0:00'), p = btn('pause', 'إيقاف مؤقت', () => { const r = rec; if (!r) return; if (r.on) { r.acc = now0(r); r.on = false; r.mr.pause(); } else { r.t0 = performance.now(); r.on = true; r.mr.resume(); } p.innerHTML = icon(r.on ? 'pause' : 'mic'); p.setAttribute('aria-label', r.on ? 'إيقاف مؤقت' : 'متابعة التسجيل'); d.classList.toggle('off', !r.on); }), d = el('i', { class: 'live' });
+  bar.replaceChildren(d, t, p, el('button', { class: 'main', type: 'button', icon: 'stop', onclick: stop }, 'إنهاء وحفظ'));
   clearInterval(tick); tick = setInterval(() => rec && (t.textContent = time(now())), 300);
 }
 

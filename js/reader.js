@@ -91,17 +91,18 @@ function runs(words) {                           // أي الكلمات معاد
   for (let pass = 0; pass < 3; pass++) for (let i = 0; i < words.length; i++) if (!on[i] && k[i] === 1) { const L = i > 0 && on[i - 1] && !brk(i), R = i + 1 < words.length && on[i + 1] && !brk(i + 1); if ((L && (OP.test(words[i - 1].t) || OP0.test(words[i].t) || MATHW.test(words[i].t))) || (R && (OP0.test(words[i + 1].t) || OP.test(words[i].t) || MATHW.test(words[i].t)))) on[i] = true; }
   return on;
 }
+const HYP = /(^|[\s(-])(cross|self|well|one|two|three|four|five|high|low|long|short|right|left|real|time|large|small|half|full|open|closed|first|second|third|so|all|ever|free|object|user|end|end-to|step-by|state-of)-$/i;      // شرطة أصلية وليست كسر سطر
 function make(ls) {
   const words = []; let t = '', en = '', last = null; const m = [], raw = ls.flatMap((l, n) => l.words.map((w, i) => ({ ...w, br: !i, base: l.base, lfs: l.fs, up: n ? ls[n - 1].base + l.fs * .24 : -1e9, dn: ls[n + 1] ? ls[n + 1].base - l.fs * .72 : 1e9 }))), code = ls.every(l => l.code), on = code ? [] : runs(raw);
   raw.forEach((w, i) => {
-    const hy = w.br && t && /[a-z]-$/.test(t) && /^[a-z]/.test(w.t); if (hy) t = t.slice(0, -1); else if (t) t += ' ';
+    const hy = w.br && t && /[a-z]-$/.test(t) && /^[a-z]/.test(w.t), keep = hy && HYP.test(t); if (hy) { if (!keep) t = t.slice(0, -1); } else if (t) t += ' ';
     words.push({ ...w, at: t.length }); t += w.t;
     if (on[i]) {
       const p = w.t.match(/[.,;:?!]+$/)?.[0] || '', full = mc.measureText(w.t).width || 1, W = w.w * (1 - mc.measureText(p).width / full), bb = [w.x, Math.min(w.y, w.base - w.lfs * .8), w.x + W, Math.max(w.y + w.h, w.base + w.lfs * .24)], q = w.t.slice(0, w.t.length - p.length);
       if (last && !w.br) { last.t += ' ' + q; last.bb = K.joinBB([last.bb, bb]); en += p; }
       else { if (m.length > 200) return; last = { t: q, bb, base: w.base, up: w.up, dn: w.dn }; m.push(last); en += (en ? ' ' : '') + String.fromCharCode(PUA + m.length - 1) + p; }
       if (p) last = null;
-    } else { last = null; if (hy) en = en.slice(0, -1); else if (en) en += ' '; en += w.t; }
+    } else { last = null; if (hy) { if (!keep) en = en.slice(0, -1); } else if (en) en += ' '; en += w.t; }
   });
   const b = box(ls), fs = med(ls.map(l => l.fs)), over = m.some(q => /[√∫∑]/.test(q.t)) ? .12 : .04;
   for (const q of m) { q.bb = [q.bb[0] - fs * .08, Math.max(q.bb[1] - fs * over, q.up), q.bb[2] + fs * .1, Math.min(q.bb[3] + fs * .05, q.dn)].map(v => Math.round(v * 10) / 10); q.base = Math.round(q.base * 10) / 10; delete q.up; delete q.dn; }

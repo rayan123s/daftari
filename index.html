@@ -39,10 +39,9 @@
 
 <div id="editor" hidden>
   <header id="bar">
-    <div><button class="ib" id="back" type="button" aria-label="رجوع للدفاتر"></button><button class="ib" id="pagesbtn" type="button" aria-label="الصفحات"></button><button id="title" type="button"></button></div>
+    <div><button class="ib" id="back" type="button" aria-label="رجوع للدفاتر"></button><button class="ib" id="pagesbtn" type="button" aria-label="الصفحات"></button><button id="title" type="button"></button><button id="pageno" type="button" aria-label="رقم الصفحة"></button></div>
     <div><button class="ib" id="undo" type="button" aria-label="تراجع" disabled></button><button class="ib" id="redo" type="button" aria-label="إعادة" disabled></button><button class="ib" id="mic" type="button" aria-label="تسجيل صوتي" title="تسجيل صوتي"></button><button class="ib" id="findbtn" type="button" aria-label="بحث في الدفتر" title="بحث في الدفتر"></button><button class="ib" id="share" type="button" aria-label="تصدير"></button><button class="ib" id="more" type="button" aria-label="المزيد"></button></div>
   </header>
-  <div id="tray" role="toolbar" aria-label="الأدوات"></div>
   <div id="trbar" role="group" aria-label="الترجمة" hidden></div>
   <div id="audio" role="group" aria-label="التسجيل" hidden></div>
   <div id="work">
@@ -50,13 +49,16 @@
       <div class="ph"><b>الصفحات</b><button id="onlymarks" type="button">المعلّمة</button><button class="ib" id="panelx" type="button"></button></div>
       <div id="thumbs"></div>
     </aside>
+    <div id="desk">
     <div id="stage" dir="ltr">
       <div id="scene"></div>
       <canvas id="live"></canvas>
       <button id="addpage" type="button" dir="rtl"></button>
       <div id="dot" hidden></div>
     </div>
-    <div id="pill"><button id="orig" type="button" hidden>رجّع الأصل</button><button id="pageno" type="button" dir="ltr" aria-label="رقم الصفحة"></button><button id="zoom" type="button" dir="ltr" aria-label="ملاءمة العرض"></button></div>
+    <div id="pill"><button id="orig" type="button" hidden>رجّع الأصل</button><button id="zoom" type="button" dir="ltr" aria-label="ملاءمة العرض"></button></div>
+    <div id="tray" role="toolbar" aria-label="الأدوات" aria-orientation="vertical"></div>
+    </div>
   </div>
 </div>
 
