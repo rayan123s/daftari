@@ -5,7 +5,8 @@ import * as K from './ink.js';
 
 const here = p => new URL('../' + p, import.meta.url).href;
 const script = (src, g) => window[g] ? Promise.resolve(window[g]) : new Promise((ok, no) => { const s = document.createElement('script'); s.src = here(src); s.onload = () => ok(window[g]); s.onerror = () => no(new Error('load ' + src)); document.head.append(s); });
-const pdfLib = () => script('vendor/pdf-lib.min.js', 'PDFLib'), fflate = () => script('vendor/fflate.js', 'fflate');
+const pdfLib = () => script('vendor/pdf-lib.min.js', 'PDFLib');
+export const fflate = () => script('vendor/fflate.js', 'fflate');
 let pdfjsP;
 const pdfjs = () => pdfjsP ||= import('../vendor/pdf/pdf.js').then(m => { m.GlobalWorkerOptions.workerSrc = here('vendor/pdf/worker.js'); return m; });
 async function openPdf(data, password) {
@@ -101,8 +102,8 @@ const why = (e, n) => e?.name === 'QuotaExceededError' ? `مساحة الجها�
   : e?.name === 'FileReadError' ? `الآيباد ما قدر يقرأ «${n}». افتحه مرة في تطبيق الملفات حتى يكتمل تنزيله، ثم استورده.`
   : `تعذر استيراد «${n}». الرمز: ${e?.name || 'خطأ'}${e?.message ? '، ' + String(e.message).slice(0, 90) : ''}`;
 export async function importFiles(files, parent) {
-  const made = [], bad = []; files = [...files];
-  const each = async (f, run) => { try { await run(); } catch (e) { console.warn(f.name, e); bad.push(why(e, f.name)); } };
+  const made = [], bad = []; let stuck = false; files = [...files];
+  const each = async (f, run) => { try { await run(); } catch (e) { console.warn(f.name, e); if (/\.cnote(\.zip)?$/i.test(f.name)) stuck = true; else bad.push(why(e, f.name)); } };
   try {
     const pics = files.filter(isImg), pages = [];
     if (pics.length) busy('أضيف الصور…');
@@ -111,15 +112,49 @@ export async function importFiles(files, parent) {
     for (const f of files) if (!isImg(f)) await each(f, async () => {
       if (isPdf(f)) { busy('أفتح ' + f.name); const pages = await pdfPages(f); if (!pages) return; const it = S.newItem('note', base(f.name), parent, { pages, pdf: 1, cv: { c: 1, p: 0 }, pr: {} }); await S.saveItem(it); made.push(it); }
       else if (/\.daftari[^/]*\.zip$/i.test(f.name)) await restore(f);
+      else if (/\.(cnote|zip)$/i.test(f.name)) {
+        busy('أفتح ' + f.name); const data = await S.read(f), C = await import('./cnote.js'); let l = [];
+        try { l = await C.findNotes(await C.zipSource(new Uint8Array(data)), f.name); } catch (e) { if (/cnote/i.test(f.name)) throw e; }
+        if (l.length) await notes(C, l, parent, made, bad);
+        else if (/cnote/i.test(f.name)) throw new Error('cnote');
+        else { const b = await S.putBlob(f, f.name, data), it = S.newItem('file', f.name, parent, { b, size: data.byteLength, mime: f.type }); await S.saveItem(it); made.push(it); }
+      }
       else { busy('أحفظ ' + f.name); const b = await S.putBlob(f, f.name), it = S.newItem('file', f.name, parent, { b, size: f.size, mime: f.type }); await S.saveItem(it); made.push(it); }
     });
   } finally { busy(); }
-  if (bad.length) await dialog('ما اكتمل الاستيراد', el('div', { class: 'paper' }, bad.map(t => el('p', { dir: 'auto' }, t))), [{ label: 'تم', main: true, value: 1 }]);
+  if (bad.length) await dialog('ملاحظات على الاستيراد', el('div', { class: 'paper' }, bad.map(t => el('p', { dir: 'auto' }, t))), [{ label: 'تم', main: true, value: 1 }]);
+  if (stuck) made.push(...await collaHelp(parent));
   return made;
 }
-export function pick(accept, multiple = true) {
+async function notes(C, l, parent, made, bad) {
+  for (const n of l) try { const r = await C.importNote(n, parent); made.push(r.it); if (r.warn) bad.push(r.warn); } catch (e) { console.warn(e); bad.push(why(e, n.title)); }
+}
+// الآيباد ما يسلّم بعض دفاتر CollaNote للمتصفح مباشرة، فنعطي طريقين يشتغلون
+async function collaHelp(parent) {
+  const v = await dialog('دفتر CollaNote يحتاج خطوة', el('div', { class: 'paper' }, el('p', {}, 'الآيباد ما سلّم هذا الدفتر للتطبيق. اضغطه أول:'),
+    el('ol', {}, ['افتح تطبيق «الملفات».', 'اضغط مطولًا على الدفتر، ثم «ضغط».', 'ارجع هنا واختر الملف المضغوط الجديد.'].map(t => el('li', {}, t))),
+    el('p', {}, 'أو اختر المجلد اللي فيه دفاترك، وأفتحها كلها مرة وحدة.')), [{ label: 'اختيار الملف المضغوط', main: true, value: 'zip' }, { label: 'اختيار مجلد', value: 'dir' }, { label: 'إلغاء', value: null }]);
+  if (v === 'zip') { const f = await pick(''); return f.length ? importFiles(f, parent) : []; }
+  return v === 'dir' ? importFolder(parent) : [];
+}
+export async function importFolder(parent) {
+  const files = await pick('', true, true), made = [], bad = []; if (!files.length) return made;
+  try {
+    busy('أبحث عن الدفاتر…'); const C = await import('./cnote.js'); let l = await C.findNotes(C.folderSource(files)); busy();
+    if (!l.length) { await dialog('ما لقيت دفاتر CollaNote', el('div', { class: 'paper' }, el('p', {}, 'اختر المجلد اللي داخله ملفات الدفاتر.')), [{ label: 'تم', main: true, value: 1 }]); return made; }
+    if (l.length > 1) {
+      const box = l.map(n => el('label', { class: 'ck' }, el('input', { type: 'checkbox', checked: true }), el('span', { dir: 'auto' }, n.title)));
+      if (!await dialog(`لقيت ${l.length} من الدفاتر`, el('div', { class: 'paper cks' }, box), [{ label: 'استيراد المحدد', main: true, value: 1 }, { label: 'إلغاء', value: null }])) return made;
+      l = l.filter((_, i) => box[i].firstChild.checked);
+    }
+    await notes(C, l, parent, made, bad);
+  } catch (e) { console.warn(e); bad.push(why(e, 'المجلد')); } finally { busy(); }
+  if (bad.length) await dialog('ملاحظات على الاستيراد', el('div', { class: 'paper' }, bad.map(t => el('p', { dir: 'auto' }, t))), [{ label: 'تم', main: true, value: 1 }]);
+  return made;
+}
+export function pick(accept, multiple = true, dir = false) {
   document.querySelectorAll('input.pick').forEach(x => x.remove());      // يبقى الحقل في الصفحة إلى أن تكتمل القراءة
-  return new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept || ''; i.multiple = multiple; i.hidden = true; i.className = 'pick'; document.body.append(i); i.onchange = () => { ok([...i.files]); }; i.oncancel = () => { ok([]); i.remove(); }; i.click(); });
+  return new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept || ''; i.multiple = multiple; if (dir) i.webkitdirectory = true; i.hidden = true; i.className = 'pick'; document.body.append(i); i.onchange = () => { ok([...i.files]); }; i.oncancel = () => { ok([]); i.remove(); }; i.click(); });
 }
 
 // ——— حفظ خارج التطبيق ———
@@ -141,6 +176,7 @@ export async function exportPng(note, m) {
   try { const c = await pageCanvas(m, await S.loadInk(m.i), m.w * 3), b = await new Promise(r => c.toBlob(r, 'image/png')); busy(); await saveFile(`${safe(note.name)} - ${note.pages.indexOf(m) + 1}.png`, b); }
   catch (e) { console.warn(e); toast('تعذر تصدير الصفحة.'); } finally { busy(); }
 }
+const alpha = c => c.length > 7 ? parseInt(c.slice(7, 9), 16) / 255 : 1;
 const toPng = c => new Promise(r => c.toBlob(async b => r(await b.arrayBuffer()), 'image/png'));
 export async function buildPdf(note) {
   const L = await pdfLib(), { PDFDocument, rgb, degrees, BlendMode, LineCapStyle } = L, out = await PDFDocument.create(), src = new Map();
@@ -176,8 +212,8 @@ export async function buildPdf(note) {
       if (o.k === 't') { const h = K.textLayout(o).h + o.fs * .3, c = document.createElement('canvas'), s = Math.min(4, 3000 / Math.max(o.w, h)); c.width = Math.ceil(o.w * s); c.height = Math.ceil(h * s); const g = c.getContext('2d'); g.scale(s, s); g.translate(-o.x, -o.y); K.drawObj(g, o, dark); await raster(c, o.x, o.y, o.w, h); continue; }
       if (o.k === 'm') { const q = { x: o.x, y: H - o.y - o.h, width: o.w, height: o.h }, c = hex(o.c, dark); pg.drawRectangle(o.o ? { ...q, borderColor: c, borderWidth: 1, borderDashArray: [5, 4], borderOpacity: .8 } : { ...q, color: c }); continue; }
       const path = K.svgOf(o); if (!path) continue; const col = hex(o.c, dark);
-      if (K.isLine(o.k)) pg.drawSvgPath(path, { x: 0, y: H, borderColor: col, borderWidth: o.w, borderLineCap: LineCapStyle.Round, borderOpacity: o.k === 'h' ? .5 : 1, blendMode: o.k === 'h' && !dark ? BlendMode.Multiply : BlendMode.Normal });
-      else pg.drawSvgPath(path, { x: 0, y: H, color: col, opacity: o.k === 'p' ? .7 : 1 });
+      if (K.isLine(o.k)) pg.drawSvgPath(path, { x: 0, y: H, borderColor: col, borderWidth: o.w, borderLineCap: LineCapStyle.Round, borderOpacity: o.k === 'h' ? .5 : alpha(o.c), blendMode: o.k === 'h' && !dark ? BlendMode.Multiply : BlendMode.Normal });
+      else pg.drawSvgPath(path, { x: 0, y: H, color: col, opacity: o.k === 'p' ? .7 : alpha(o.c) });
     }
   }
   return new Blob([await out.save()], { type: 'application/pdf' });

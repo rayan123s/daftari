@@ -61,11 +61,12 @@ export async function saveInk(note, pid, objs) {
 }
 export const loadInk = async pid => (await get('inks', pid))?.o || [];
 
-// قراءة الملف بطريقتين، لأن Safari يفشل أحيانًا في الأولى
+// Safari يفشل أحيانًا في قراءة الملف، خصوصًا «الملفات» اللي هي بالأصل مجلدات، فنجرب أكثر من طريقة
 export async function read(f) {
-  try { return await f.arrayBuffer(); } catch (e) { console.warn('read', e); }
-  try { return await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsArrayBuffer(f); }); }
-  catch (e) { throw Object.assign(new Error('read: ' + (e?.message || e)), { name: 'FileReadError' }); }
+  const reader = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsArrayBuffer(b); }); let err;
+  for (const go of [() => f.arrayBuffer(), () => reader(f), () => new Promise(r => setTimeout(r, 700)).then(() => new Response(f).arrayBuffer()), () => reader(f.slice(0, f.size, f.type))])
+    try { const d = await go(); if (d.byteLength || !/\.zip$/i.test(f.name || '')) return d; err = new Error('empty'); } catch (e) { console.warn('read', e); err = e; }
+  throw Object.assign(new Error('read: ' + (err?.message || err)), { name: 'FileReadError' });
 }
 export async function putBlob(blob, name = '', data) {
   const id = uid(); data ||= await read(blob);
