@@ -15,7 +15,7 @@ export function cover(cv = {}, name = '', cls = '') {
   if (name && cls) c.append(el('div', { class: 'lb', dir: 'auto' }, name)); return c;
 }
 const count = (n, one, two, few, many) => n === 1 ? one : n === 2 ? two : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
-const VERSION = 11;
+const VERSION = 12;
 let sec = prefs.sec || 'all', folder = null, q = '', deck = null;
 const DOC = new Set(['note', 'folder', 'file']);
 const lib = $('#library'), grid = $('#grid');
@@ -147,17 +147,23 @@ export async function newNote() {
 const create = () => sec === 'cards' ? Cards.newDeck(id => { deck = id; draw(); }) : sec === 'folders' && !folder ? newFolder() : newNote();
 async function newFolder() { const n = await ask('مجلد جديد', '', 'إنشاء'); if (n) { await S.saveItem(S.newItem('folder', n, folder, { c: Math.floor(Math.random() * COLORS.length) })); } }
 async function take(files, to = folder) { const m = await IO.importFiles(files, to); if (m.length === 1 && m[0].t === 'note') openItem(m[0]); else if (m.length) toast(`انضاف ${m.length} من الملفات`); }
-// Safari ما يعطي الموقع ملف PDF منسوخًا، فالاختصار ينسخه كنص Base64
-async function pasteFile() {
-  let t; try { t = await navigator.clipboard.readText(); } catch { return toast('ما قدرت أقرأ الملف. جرّب مرة ثانية واضغط «لصق» لما تطلع لك.'); }
-  let u; try { u = Uint8Array.from(atob(t), c => c.charCodeAt(0)); } catch { u = []; }
+// الاختصار ينسخ الملف كنص Base64، لأن Safari ما يعطي الموقع ملف PDF منسوخًا
+function decode(t) {
+  let u; try { u = Uint8Array.from(atob(t.replace(/^data:[^,]*,/, '').replace(/[^A-Za-z0-9+/]/g, '')), c => c.charCodeAt(0)); } catch { return null; }
   const k = [['pdf', 'application/pdf', '%PDF'], ['png', 'image/png', '\x89PNG'], ['jpg', 'image/jpeg', '\xff\xd8\xff']].find(k => [...k[2]].every((c, i) => u[i] === c.charCodeAt(0)));
-  if (!k) return toast('ما لقيت ملفًا منسوخًا. شارك الملف واختر «دفتري» أول، ثم ارجع هنا.');
-  let to = folder; const name = el('input', { type: 'text', id: 'pname', value: 'ملف ' + fmtDate(Date.now()), dir: 'auto', autocomplete: 'off' }), wrap = el('div');
+  return k && new File([u], 'x.' + k[0], { type: k[1] });
+}
+export function receive() {
+  if ($('#pname')) return; let to = folder;
+  const name = el('input', { type: 'text', id: 'pname', value: 'ملف ' + fmtDate(Date.now()), dir: 'auto', autocomplete: 'off', onkeydown(e) { if (e.key === 'Enter') { e.preventDefault(); go1(); } } }), wrap = el('div'), msg = el('p', { role: 'status', class: 'danger', hidden: true });
   const show = () => wrap.replaceChildren(folderList(to, id => { to = id; show(); })); show();
   const mk = el('button', { type: 'button', class: 'soft', icon: 'folderPlus', async onclick() { const n = await ask('مجلد جديد', '', 'إنشاء'); if (!n) return; const f = S.newItem('folder', n, to, { c: Math.floor(Math.random() * COLORS.length) }); await S.saveItem(f); to = f.id; show(); } }, 'مجلد جديد');
-  if (!await dialog('وين تحط الملف؟', el('div', { class: 'form' }, el('label', { class: 'lab' }, 'الاسم', name), wrap, el('div', { class: 'row' }, mk)), [{ label: 'إلغاء', value: null }, { label: 'حطه هنا', main: true, value: 1 }])) return;
-  take([new File([u], `${name.value.trim().replace(/\//g, '-') || 'ملف'}.${k[0]}`, { type: k[1] })], to);
+  const box = el('textarea', { id: 'pbox', class: 'fld', rows: 2, placeholder: 'اضغط هنا مطولًا، ثم «لصق»', onpaste(e) { e.preventDefault(); const f = e.clipboardData.files[0]; f ? put(f) : got(e.clipboardData.getData('text')); } }), alt = el('label', { class: 'lab', hidden: true }, 'أو الصقه بنفسك', box);
+  const fail = t => { msg.textContent = t; msg.hidden = alt.hidden = false; };
+  const put = f => { const n = name.value.trim().replace(/\//g, '-') || 'ملف', x = f.name.split('.').pop(); wrap.closest('dialog').dispatchEvent(new Event('cancel', { cancelable: true })); take([new File([f], `${n}.${x}`, { type: f.type })], to); };
+  const got = t => { const f = t && decode(t); f ? put(f) : fail(!t ? 'ما فيه ملف منسوخ. شارك الملف من جديد واختر «دفتري».' : `المنسوخ مو ملف PDF ولا صورة (${t.length} حرف، يبدأ بـ «${t.slice(0, 12)}»). شارك الملف من جديد واختر «دفتري».`); };
+  const go1 = () => { let r; try { r = navigator.clipboard.readText(); } catch (e) { r = Promise.reject(e); } r.then(got, e => fail(`الآيباد ما سمح بقراءة الملف (${e?.name || 'خطأ'}). اضغط «حطه هنا» مرة ثانية ثم «لصق».`)); };      // القراءة لازم تبدأ داخل الضغطة نفسها
+  dialog('وين تحط الملف؟', el('div', { class: 'form' }, el('label', { class: 'lab' }, 'الاسم', name), wrap, msg, alt, el('div', { class: 'row' }, el('button', { type: 'button', class: 'main', icon: 'paste', onclick: go1 }, 'حطه هنا'), mk)), [{ label: 'إلغاء', value: null }]);
 }
 async function doImport() { const f = await IO.pick(''); if (f.length) take(f); }
 
@@ -182,7 +188,7 @@ async function storage() {
 }
 export function init() {
   $('#new').innerHTML = icon('plus'); $('#new').append(el('span', {}, 'دفتر جديد')); $('#import').innerHTML = icon('up') + '<span>استيراد</span>'; $('#sort').innerHTML = icon('sort'); $('#trashbtn').innerHTML = icon('trash'); $('#newfolder').innerHTML = icon('folderPlus'); $('#find i').innerHTML = icon('search');
-  $('#new').onclick = create; $('#newfolder').onclick = newFolder; $('#trashbtn').onclick = () => go('trash'); $('#import').onclick = doImport; $('#paste').innerHTML = icon('paste') + '<span>ملف مشترك</span>'; $('#paste').onclick = pasteFile; $('#status').onclick = storage;
+  $('#new').onclick = create; $('#newfolder').onclick = newFolder; $('#trashbtn').onclick = () => go('trash'); $('#import').onclick = doImport; $('#paste').innerHTML = icon('paste') + '<span>ملف مشترك</span>'; $('#paste').onclick = receive; $('#status').onclick = storage;
   $('#q').oninput = e => { q = e.target.value.trim(); draw(); };
   $('#sort').onclick = e => menu(e.currentTarget, [['o', 'آخر استخدام'], ['created', 'تاريخ الإنشاء'], ['name', 'الاسم']].map(([k, n]) => ({ icon: k === 'name' ? 'text' : 'clock', label: n, on: (prefs.sort || 'o') === k, run() { pref('sort', k); draw(); } })));
   on('items', draw); on('sync', () => !lib.hidden && status()); on('full', () => toast('مساحة الجهاز امتلأت. احذف ملفات لا تحتاجها أو خذ نسخة احتياطية.'));
