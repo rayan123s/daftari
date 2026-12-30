@@ -60,6 +60,16 @@ async function rawBg(m, scale, rect, key = uid()) {
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, -x * scale, -y * scale, m.w * scale, m.h * scale); return c;
 }
 export const pageText = async m => m.b && m.n != null ? await onDoc(m, 'text', [m.n]) || '' : '';
+// اسم مقترح للملف: أكبر كلام مكتوب في أول صفحة، أو أول سطر
+export async function pageTitle(m) {
+  const L = []; for (const i of (await pageItems(m))?.items || []) {
+    const fs = Math.hypot(i.transform[2], i.transform[3]), [x, y] = i.transform.slice(4), l = L.at(-1); if (!i.str.trim()) { if (l) l.t += ' '; continue; }
+    if (l && Math.abs(l.y - y) < fs * .3 && Math.abs(l.fs - fs) < fs * .3) { l.t += (x > l.x + fs * .2 ? ' ' : '') + i.str; l.x = x + i.width; } else L.push({ t: i.str, fs, y, x: x + i.width });
+  }
+  const ok = L.map(l => ({ ...l, t: l.t.replace(/\s+/g, ' ').trim() })).filter(l => (l.t.match(/\p{L}/gu) || []).length >= Math.max(4, l.t.length * .5)), top = Math.max(0, ...ok.map(l => l.fs)), i = ok.findIndex(l => l.fs > top * .97); if (i < 0) return '';
+  let t = ok[i].t; if (ok[i + 1] && t.length < 28 && ok[i + 1].fs > top * .97 && Math.abs(ok[i].y - ok[i + 1].y) < top * 1.8 && ok.filter(l => l.fs > top * .97).length < 4) t += ' ' + ok[i + 1].t;
+  return t.length > 60 ? t.slice(0, 60).replace(/\s\S*$/, '') : t;
+}
 export const pageItems = m => onDoc(m, 'items', [m.n, m.w]);
 export async function pageCanvas(m, objs, width) {
   const s = width / m.w, c = document.createElement('canvas'); c.width = Math.round(width); c.height = Math.round(m.h * s);

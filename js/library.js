@@ -15,7 +15,7 @@ export function cover(cv = {}, name = '', cls = '') {
   if (name && cls) c.append(el('div', { class: 'lb', dir: 'auto' }, name)); return c;
 }
 const count = (n, one, two, few, many) => n === 1 ? one : n === 2 ? two : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
-const VERSION = 14;
+const VERSION = 15;
 let sec = prefs.sec || 'all', folder = null, q = '', deck = null;
 const DOC = new Set(['note', 'folder', 'file']);
 const lib = $('#library'), grid = $('#grid');
@@ -120,7 +120,7 @@ async function dup(i) {
 }
 function folderList(cur, pick, skip) {
   const box = el('div', { class: 'moves' }), fs = live().filter(f => f.t === 'folder' && f.id !== skip);
-  const add = (id, name, d) => box.append(el('button', { type: 'button', class: cur === id ? 'on' : '', icon: id ? 'folder' : 'book', style: `margin-inline-start:${d * 22}px`, onclick: () => pick(id) }, el('span', {}, name)));
+  const add = (id, name, d) => box.append(el('button', { type: 'button', class: cur === id ? 'on' : '', icon: id ? 'folder' : 'book', style: `--in:${d * 22}px;--fc:${id ? COLORS[S.items.get(id).c ?? 2] : '#d79a3c'}`, onclick: () => pick(id) }, el('span', {}, name), id && el('small', {}, (n => n ? count(n, 'ملف واحد', 'ملفان', 'ملفات', 'ملف') : 'فاضي')(S.children(id).filter(c => !c.tr).length)), el('i', { icon: 'check' })));
   add(null, 'كل الدفاتر', 0); const walk = (p, d) => fs.filter(f => (S.items.get(f.parent) ? f.parent : null) === p).forEach(f => { add(f.id, f.name, d); walk(f.id, d + 1); }); walk(null, 0);
   return box;
 }
@@ -146,37 +146,49 @@ export async function newNote() {
 }
 const create = () => sec === 'cards' ? Cards.newDeck(id => { deck = id; draw(); }) : sec === 'folders' && !folder ? newFolder() : newNote();
 async function newFolder() { const n = await ask('مجلد جديد', '', 'إنشاء'); if (n) { await S.saveItem(S.newItem('folder', n, folder, { c: Math.floor(Math.random() * COLORS.length) })); } }
-async function take(files, to = folder) { await closeNote(); const m = await IO.importFiles(files, to); if (m.length === 1 && m[0].t === 'note') openItem(m[0]); else if (m.length) toast(`انضاف ${m.length} من الملفات`); }
+async function take(files) { const m = await IO.importFiles(files, folder); if (m.length === 1 && m[0].t === 'note') openItem(m[0]); else if (m.length) toast(`انضاف ${m.length} من الملفات`); }
 // الاختصار ينسخ الملف كنص Base64، لأن Safari ما يعطي الموقع ملف PDF منسوخًا
 function decode(t) {
   let u; try { u = Uint8Array.from(atob(t.replace(/^data:[^,]*,/, '').replace(/[^A-Za-z0-9+/]/g, '')), c => c.charCodeAt(0)); } catch { return null; }
   const k = [['pdf', 'application/pdf', '%PDF'], ['png', 'image/png', '\x89PNG'], ['jpg', 'image/jpeg', '\xff\xd8\xff']].find(k => [...k[2]].every((c, i) => u[i] === c.charCodeAt(0)));
   return k && new File([u], 'x.' + k[0], { type: k[1] });
 }
-const NOFILE = 'ما فيه ملف منسوخ. شارك الملف من جديد واختر «دفتري».', newName = () => 'ملف ' + fmtDate(Date.now());
-// القراءة لازم تبدأ داخل الضغطة نفسها
-function readShared(ok, fail) {
+const NOFILE = 'ما فيه ملف منسوخ. شارك الملف من جديد واختر «دفتري».';
+// زر «استلمه» أو «ملف مشترك». القراءة لازم تبدأ داخل الضغطة نفسها
+export function receive() {
   let r; try { r = navigator.clipboard.readText(); } catch (e) { r = Promise.reject(e); }
-  r.then(t => { const f = t && decode(t); f ? ok(f) : fail(!t ? NOFILE : `المنسوخ مو ملف PDF ولا صورة (${t.length} حرف، يبدأ بـ «${t.slice(0, 12)}»). شارك الملف من جديد واختر «دفتري».`); }, e => fail(`الآيباد ما سمح بقراءة الملف (${e?.name || 'خطأ'}). اضغط «حطه هنا» مرة ثانية ثم «لصق».`));
+  r.then(t => { const f = t && decode(t); f ? saveSheet(f) : noFile(!t ? NOFILE : `المنسوخ مو ملف PDF ولا صورة (${t.length} حرف، يبدأ بـ «${t.slice(0, 12)}»). شارك الملف من جديد واختر «دفتري».`); }, e => noFile(`الآيباد ما سمح بقراءة الملف (${e?.name || 'خطأ'}). جرّب مرة ثانية، واضغط «لصق» لما تطلع لك.`));
 }
-// الآيباد يفتح التطبيق على الرئيسية دائمًا وما يقول إنه جاي من المشاركة، فنعرض المجلدات في شريط ما يعطّل شيء
-export function offer() {
-  $('#offer')?.remove(); if (!(navigator.standalone || matchMedia('(display-mode: standalone)').matches) || document.querySelector('dialog,#study')) return;
-  const bar = el('div', { id: 'offer', role: 'group' }), hide = () => bar.remove(); bar.setAttribute('aria-label', 'مكان الملف المشترك');
-  const list = folderList(undefined, to => readShared(f => { hide(); take([new File([f], `${newName()}.${f.name.split('.').pop()}`, { type: f.type })], to); }, m => { hide(); receive(to, m); }));
-  bar.append(el('div', { class: 'row' }, el('b', {}, 'شاركت ملف؟ اختر وين تحطه'), btn('x', 'إغلاق', hide)), list); document.body.append(bar); setTimeout(hide, lib.hidden ? 8000 : 20000);
+function noFile(why) {
+  if ($('#pbox')) return; const box = el('textarea', { id: 'pbox', class: 'fld', rows: 2, placeholder: 'اضغط هنا مطولًا، ثم «لصق»', onpaste(e) { e.preventDefault(); const f = e.clipboardData.files[0] || decode(e.clipboardData.getData('text')); if (!f) return toast(NOFILE); shut(box); saveSheet(f); } });
+  dialog('ما وصل الملف', el('div', { class: 'form' }, el('p', { role: 'status' }, why), el('label', { class: 'lab' }, 'أو الصقه بنفسك', box)), [{ label: 'إغلاق', value: null }]);
+}
+const shut = x => x.closest('dialog').dispatchEvent(new Event('cancel', { cancelable: true }));
+// الآيباد يفتح التطبيق على الرئيسية دائمًا وما يقول إنه جاي من المشاركة، فنعرض زرًا صغيرًا ما يعطّل شيء
+export function offer(always) {
+  $('#offer')?.remove(); if (!always && !(navigator.standalone || matchMedia('(display-mode: standalone)').matches) || document.querySelector('dialog,#study')) return;
+  const bar = el('div', { id: 'offer', role: 'group' }), hide = () => bar.remove(); bar.setAttribute('aria-label', 'ملف مشترك');
+  bar.append(el('span', { icon: 'file' }), el('b', {}, 'فيه ملف مشترك؟'), el('button', { type: 'button', class: 'main', onclick() { receive(); setTimeout(hide, 400); } }, 'استلمه')); document.body.append(bar); setTimeout(hide, lib.hidden ? 8000 : 20000);
   if (lib.hidden) { const out = e => { if (!bar.contains(e.target)) { hide(); removeEventListener('pointerdown', out, true); } }; addEventListener('pointerdown', out, true); }      // داخل الدفتر يختفي أول ما تكتب
 }
-export function receive(to = folder, err) {
-  if ($('#pname')) return; $('#offer')?.remove();
-  const name = el('input', { type: 'text', id: 'pname', value: newName(), dir: 'auto', autocomplete: 'off', onkeydown(e) { if (e.key === 'Enter') { e.preventDefault(); go1(); } } }), wrap = el('div'), msg = el('p', { role: 'status', class: 'danger', hidden: true });
-  const show = () => wrap.replaceChildren(folderList(to, id => { to = id; show(); })); show();
-  const mk = el('button', { type: 'button', class: 'soft', icon: 'folderPlus', async onclick() { const n = await ask('مجلد جديد', '', 'إنشاء'); if (!n) return; const f = S.newItem('folder', n, to, { c: Math.floor(Math.random() * COLORS.length) }); await S.saveItem(f); to = f.id; show(); } }, 'مجلد جديد');
-  const box = el('textarea', { id: 'pbox', class: 'fld', rows: 2, placeholder: 'اضغط هنا مطولًا، ثم «لصق»', onpaste(e) { e.preventDefault(); const f = e.clipboardData.files[0] || decode(e.clipboardData.getData('text')); f ? put(f) : fail(NOFILE); } }), alt = el('label', { class: 'lab', hidden: true }, 'أو الصقه بنفسك', box);
-  const fail = t => { msg.textContent = t; msg.hidden = alt.hidden = false; };
-  const put = f => { const n = name.value.trim().replace(/\//g, '-') || 'ملف', x = f.name.split('.').pop(); wrap.closest('dialog').dispatchEvent(new Event('cancel', { cancelable: true })); take([new File([f], `${n}.${x}`, { type: f.type })], to); };
-  const go1 = () => readShared(put, fail); if (err) fail(err);
-  dialog('وين تحط الملف؟', el('div', { class: 'form' }, el('label', { class: 'lab' }, 'الاسم', name), wrap, msg, alt, el('div', { class: 'row' }, el('button', { type: 'button', class: 'main', icon: 'paste', onclick: go1 }, 'حطه هنا'), mk)), [{ label: 'إلغاء', value: null }]);
+// نافذة الحفظ: الملف في جهة، واسمه ومكانه في الجهة الثانية
+async function saveSheet(f) {
+  let pages, blob; const pdf = IO.isPdf(f); busy('أفتح الملف…');
+  try {
+    if (pdf) pages = await IO.pdfPages(f); else { const r = await IO.addImage(f), w = r.w > r.h ? 877 : 620; pages = [{ i: uid(), w, h: Math.round(w * r.h / r.w), b: r.id, c: 'white' }]; }
+  } catch (e) { console.warn(e); busy(); return noFile('الملف وصل لكن ما انفتح، ممكن يكون خربان. شاركه من جديد.'); }
+  if (!pages) return busy(); blob = pages[0].b;
+  const guess = pdf && await IO.pageTitle(pages[0]).catch(() => ''); busy();
+  let to = folder || (live().some(x => x.id === prefs.lastf && x.t === 'folder') ? prefs.lastf : null);
+  const name = el('input', { type: 'text', id: 'pname', value: guess || 'ملف ' + fmtDate(Date.now()), dir: 'auto', autocomplete: 'off' }), wrap = el('div');
+  const mk = el('button', { type: 'button', class: 'mk2', icon: 'folderPlus', async onclick() { const n = await ask('مجلد جديد', '', 'إنشاء'); if (!n) return; const d = S.newItem('folder', n, null, { c: Math.floor(Math.random() * COLORS.length) }); await S.saveItem(d); to = d.id; show(); } }, 'مجلد جديد');
+  const body = el('div', { class: 'form' }, el('label', { class: 'lab' }, 'الاسم', el('span', { class: 'nm' }, name, el('i', { icon: 'edit' }))), el('div', { class: 'lab' }, 'المكان', wrap), mk), shot = el('div', { class: 'shot' }, el('div', { class: 'pg0', style: `aspect-ratio:${pages[0].w}/${pages[0].h}` }), el('small', {}, pdf ? `${count(pages.length, 'صفحة واحدة', 'صفحتان', 'صفحات', 'صفحة')}، PDF` : 'صورة'));
+  const res = dialog('حفظ الملف', body, [{ label: 'إلغاء', value: null }, { label: 'حفظ', main: true, value: 1 }]), dlg = body.closest('dialog'), ok = $('.acts .main', dlg);
+  dlg.classList.add('sheet'); $('form', dlg).append(shot); $('#offer')?.remove(); const h = $('h2', dlg); h.tabIndex = -1; h.focus();      // حتى ما تنفتح لوحة المفاتيح لوحدها
+  const show = () => { wrap.replaceChildren(folderList(to, id => { to = id; show(); })); ok.textContent = to ? `حفظ في ${S.items.get(to).name}` : 'حفظ في كل الدفاتر'; const o = $('.on', wrap), m = o.parentNode; m.scrollTop = Math.max(0, o.offsetTop - m.offsetTop - 60); }; show();
+  IO.pageCanvas(pages[0], [], 520).then(c => $('.pg0', shot).append(c)).catch(console.warn);
+  if (!await res) return S.dropBlobs([blob]);
+  pref('lastf', to); await closeNote(); const it = S.newItem('note', name.value.trim() || 'ملف', to, { pages, ...(pdf && { pdf: 1 }), cv: { c: pdf ? 1 : 3, p: 0 }, pr: {} }); await S.saveItem(it); openItem(it);
 }
 async function doImport() { const f = await IO.pick(''); if (f.length) take(f); }
 
@@ -201,7 +213,7 @@ async function storage() {
 }
 export function init() {
   $('#new').innerHTML = icon('plus'); $('#new').append(el('span', {}, 'دفتر جديد')); $('#import').innerHTML = icon('up') + '<span>استيراد</span>'; $('#sort').innerHTML = icon('sort'); $('#trashbtn').innerHTML = icon('trash'); $('#newfolder').innerHTML = icon('folderPlus'); $('#find i').innerHTML = icon('search');
-  $('#new').onclick = create; $('#newfolder').onclick = newFolder; $('#trashbtn').onclick = () => go('trash'); $('#import').onclick = doImport; $('#paste').innerHTML = icon('paste') + '<span>ملف مشترك</span>'; $('#paste').onclick = () => receive(); $('#status').onclick = storage;
+  $('#new').onclick = create; $('#newfolder').onclick = newFolder; $('#trashbtn').onclick = () => go('trash'); $('#import').onclick = doImport; $('#paste').innerHTML = icon('paste') + '<span>ملف مشترك</span>'; $('#paste').onclick = receive; $('#status').onclick = storage;
   $('#q').oninput = e => { q = e.target.value.trim(); draw(); };
   $('#sort').onclick = e => menu(e.currentTarget, [['o', 'آخر استخدام'], ['created', 'تاريخ الإنشاء'], ['name', 'الاسم']].map(([k, n]) => ({ icon: k === 'name' ? 'text' : 'clock', label: n, on: (prefs.sort || 'o') === k, run() { pref('sort', k); draw(); } })));
   on('items', draw); on('sync', () => !lib.hidden && status()); on('full', () => toast('مساحة الجهاز امتلأت. احذف ملفات لا تحتاجها أو خذ نسخة احتياطية.'));
