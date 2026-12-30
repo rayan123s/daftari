@@ -76,6 +76,7 @@ export function bbox(o) {
   const m = o.w * (o.k === 'r' ? 1.6 : 1) + 1;
   return c.bb = [a - m, b - m, d + m, e + m];
 }
+export const ptsBB = o => { const p = points(o), X = p.filter((_, i) => i % 3 === 0), Y = p.filter((_, i) => i % 3 === 1); return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)]; };
 export const hitBB = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 export const joinBB = l => l.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])], [1e9, 1e9, -1e9, -1e9]);
 
@@ -279,12 +280,21 @@ export function lassoed(o, poly) {
 }
 
 // ——— الأشكال ———
+// القلب والنجمة داخل مربع من 0 إلى 1
+const fit1 = a => { const X = a.map(q => q[0]), Y = a.map(q => q[1]), x = Math.min(...X), y = Math.min(...Y), w = Math.max(...X) - x, h = Math.max(...Y) - y; return a.map(q => [(q[0] - x) / w, (q[1] - y) / h]); };
+const UNIT = { heart: fit1(Array.from({ length: 80 }, (_, i) => { const t = i / 40 * Math.PI; return [16 * Math.sin(t) ** 3, -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t))]; })), star: fit1(Array.from({ length: 10 }, (_, i) => { const r = i % 2 ? .4 : 1, t = i / 5 * Math.PI; return [r * Math.sin(t), -r * Math.cos(t)]; })) };
+// متوسط بعد الرسمة عن شكل جاهز، بالاتجاهين
+function away(p, shape) {
+  const near = (a, b) => a.reduce((s, q) => { let m = 9; for (let i = 0; i < b.length; i++) { const c = b[i], d = b[(i + 1) % b.length]; m = Math.min(m, segDist(q[0], q[1], c[0], c[1], d[0], d[1])); } return s + m; }, 0) / a.length;
+  return (near(p, shape) + near(shape.flatMap((c, i) => { const d = shape[(i + 1) % shape.length]; return [0, .33, .66].map(t => [c[0] + (d[0] - c[0]) * t, c[1] + (d[1] - c[1]) * t]); }), p)) / 2;
+}
 export function shapePts(kind, x0, y0, x1, y1) {
   const P = a => a.flatMap(([x, y]) => [x, y, .5]);
   if (kind === 'line') return P([[x0, y0], [x1, y1]]);
   if (kind === 'arrow') { const a = Math.atan2(y1 - y0, x1 - x0), l = Math.min(22, Math.hypot(x1 - x0, y1 - y0) * .35), h = s => [x1 - l * Math.cos(a + s), y1 - l * Math.sin(a + s)]; return P([[x0, y0], [x1, y1], h(.5), [x1, y1], h(-.5)]); }
   if (kind === 'rect') return P([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
   if (kind === 'tri') return P([[(x0 + x1) / 2, y0], [x1, y1], [x0, y1]]);
+  if (UNIT[kind]) return P(UNIT[kind].map(([x, y]) => [x0 + (x1 - x0) * x, y0 + (y1 - y0) * y]));
   const a = []; for (let i = 0; i < 72; i++) { const t = i / 36 * Math.PI; a.push([(x0 + x1) / 2 + (x1 - x0) / 2 * Math.cos(t), (y0 + y1) / 2 + (y1 - y0) / 2 * Math.sin(t)]); }
   return P(a);
 }
@@ -295,10 +305,10 @@ function rdp(p, e) {
   return m > e ? [...rdp(p.slice(0, k + 1), e).slice(0, -1), ...rdp(p.slice(k), e)] : [a, b];
 }
 // يتعرف على الشكل عند تثبيت القلم في آخر الرسمة
-export function recognise(pts) {
+export function recognise(pts, least = 40) {
   const p = []; for (let i = 0; i < pts.length; i += 3) p.push([pts[i], pts[i + 1]]);
   let len = 0; for (let i = 1; i < p.length; i++) len += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
-  if (len < 40) return null;
+  if (len < least) return null;
   const a = p[0], b = p[p.length - 1], gap = Math.hypot(a[0] - b[0], a[1] - b[1]);
   if (gap > len * .22) {
     const dev = Math.max(...p.map(q => segDist(q[0], q[1], ...a, ...b)));
@@ -310,6 +320,10 @@ export function recognise(pts) {
   const dg = Math.hypot(x1 - x0, y1 - y0), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = (x1 - x0) / 2 || 1, ry = (y1 - y0) / 2 || 1;
   const err = p.reduce((s, q) => s + Math.abs(Math.hypot((q[0] - cx) / rx, (q[1] - cy) / ry) - 1), 0) / p.length;
   if (err < .085) return { kind: 'ellipse', z: 1, pts: shapePts('ellipse', x0, y0, x1, y1) };
+  if (p.length > 12) {
+    const st = Math.max(1, Math.floor(p.length / 90)), u = fit1(p.filter((_, i) => i % st === 0)), h = away(u, UNIT.heart), s = away(u, UNIT.star), best = Math.min(h, s), box = away(u, [[0, 0], [1, 0], [1, 1], [0, 1]]), tri = Math.min(away(u, [[.5, 0], [1, 1], [0, 1]]), away(u, [[0, 0], [1, 0], [.5, 1]]));
+    if (best < .055 && best < Math.min(box, tri) * .8) { const kind = h < s ? 'heart' : 'star'; return { kind, z: 1, pts: shapePts(kind, x0, y0, x1, y1) }; }
+  }
   // نبدأ من أبعد نقطة عن المركز حتى تقع البداية على زاوية
   let k = 0, m = 0; p.forEach((q, i) => { const d = Math.hypot(q[0] - cx, q[1] - cy); if (d > m) { m = d; k = i; } });
   const loop = [...p.slice(k), ...p.slice(0, k), p[k]], c = rdp(loop, dg * .09).slice(0, -1);

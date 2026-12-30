@@ -39,10 +39,10 @@ export class Tiles {
   full(l) { const [a, b, c, d] = this.span(l, 0, 0); for (let y = b; y <= d; y++) for (let x = a; x <= c; x++) { const t = l.t.get(x + ',' + y); if (!t || !t.ok) return false; } return true; }
   wake() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.pump(); }); }
   pump() {
-    const l = this.cur; if (!l) return; const t0 = performance.now(), still = Math.abs(this.v.s / l.s - 1) < 1e-6, ahead = still ? this.vh * .7 : 0, back = still ? this.vh * .35 : 0;
+    const l = this.cur; if (!l) return; const t0 = performance.now(), still = Math.abs(this.v.s / l.s - 1) < 1e-6, ahead = still && !this.busy ? this.vh * .7 : 0, back = still && !this.busy ? this.vh * .35 : 0;      // busy: القلم على الشاشة، نأجل كل شي ما ينشاف
     const [a, b, c, d] = this.span(l, this.dir < 0 ? ahead : back, this.dir > 0 ? ahead : back), [, vb, , vd] = this.span(l, 0, 0), todo = [], mid = (b + d) / 2;
     for (let y = b; y <= d; y++) for (let x = a; x <= c; x++) { const t = l.t.get(x + ',' + y); if (!t || t.d) { const inn = y >= vb && y <= vd; todo.push([inn ? (t?.ok ? 1 : 0) : 2 + Math.abs(y - mid), x, y, t]); } }
-    todo.sort((p, q) => p[0] - q[0]); let n = 0; const most = todo.length && todo[0][0] < 1 ? 3 : performance.now() - (this.t || 0) < 90 ? 1 : 2;      // وقت الحركة مربع واحد في كل إطار
+    todo.sort((p, q) => p[0] - q[0]); let n = 0; const most = todo.length && todo[0][0] < 1 ? 3 : this.busy || performance.now() - (this.t || 0) < 90 ? 1 : 2;      // وقت الحركة مربع واحد في كل إطار
     const cap = (c - a + 1) * (d - b + 1) + 8; if (l.t.size > cap) for (const [k, t] of l.t) if (t.y < b || t.y > d || t.x < a || t.x > c) { l.t.delete(k); this.give(t); if (l.t.size <= cap) break; }
     for (const [, x, y, t] of todo) { if (n >= most || (n && performance.now() - t0 > 6)) break; this.fill(l, t || this.make(l, x, y)); n++; }
     if (n < todo.length) this.wake(); else if (this.old) { this.drop(this.old); this.old = null; }

@@ -4,7 +4,7 @@ import * as IO from './io.js';
 import * as Sync from './sync.js';
 import * as Cards from './cards.js';
 import * as Tasks from './tasks.js';
-import { open as openNote, close as closeNote, paperForm } from './editor.js';
+import { open as openNote, close as closeNote, paperForm, penLog } from './editor.js';
 import { $, el, btn, icon, on, menu, dialog, ask, sure, toast, pref, prefs, fmtDate, fmtSize, uid, busy } from './util.js';
 
 export const COLORS = ['#9c3d2e', '#2f5d50', '#d79a3c', '#31476b', '#7a4b6d', '#c46a3a', '#5b6b3a', '#3e3a39'];
@@ -15,7 +15,7 @@ export function cover(cv = {}, name = '', cls = '') {
   if (name && cls) c.append(el('div', { class: 'lb', dir: 'auto' }, name)); return c;
 }
 const count = (n, one, two, few, many) => n === 1 ? one : n === 2 ? two : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
-const VERSION = 15;
+const VERSION = 16;
 let sec = prefs.sec || 'all', folder = null, q = '', deck = null;
 const DOC = new Set(['note', 'folder', 'file']);
 const lib = $('#library'), grid = $('#grid');
@@ -196,6 +196,11 @@ function status() {
   const s = Sync.state, map = { local: ['settings', 'الإعدادات والحفظ'], sync: ['cloud', 'أحفظ نسخة في السحابة…'], ok: ['cloud', 'محفوظ على الجهاز والسحابة'], wait: ['cloudOff', 'محفوظ على الجهاز، السحابة بالانتظار'], full: ['cloudOff', 'السحابة امتلأت'] }[s.mode], b = $('#status');
   b.innerHTML = icon(map[0]); b.title = map[1]; b.setAttribute('aria-label', map[1]);
 }
+// أرقام من آخر كتابة، تساعد نعرف سبب التقطيع
+function penCheck() {
+  const p = penLog, L = [['ضربات', p.strokes], ['قطعها الآيباد', p.cancelled], ['ضاعت بدايتها أو نهايتها', p.missed], ['انوصلت بعد انقطاع', p.joined], ['نقاط مكررة انحذفت', p.repeated], ['أطول انقطاع إشارة', p.gap + ' جزء من الألف'], ['أبطأ رسمة', p.frame + ' جزء من الألف']];
+  dialog('فحص القلم', p.strokes ? el('ul', { class: 'clist chk' }, L.map(([a, b]) => el('li', {}, el('span', {}, a), el('b', {}, b)))) : el('p', {}, 'افتح دفتر واكتب فيه شوي، ثم ارجع هنا.'), [{ label: 'تم', main: true, value: 1 }]);
+}
 // يمسح ملفات التطبيق المخزنة فقط ويجيب الأحدث. الدفاتر في مكان ثاني وما تتأثر.
 async function update() {
   try { const r = await fetch(new URL('../sw.js', import.meta.url) + '?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw 0; } catch { return toast('التحديث يحتاج إنترنت. اتصل ثم جرّب مرة ثانية.'); }
@@ -208,7 +213,7 @@ async function storage() {
   const body = el('div', { class: 'paper' }, theme, el('p', {}, { local: 'كل شغلك محفوظ داخل هذا الجهاز فقط. خذ نسخة احتياطية كل فترة.', sync: 'أحفظ نسخة في السحابة الآن.', ok: 'شغلك محفوظ على الجهاز، ومعه نسخة سحابية تظهر على أجهزتك الثانية.' }[Sync.state.mode] || Sync.state.note), e?.usage ? el('p', {}, `المستخدم على الجهاز: ${fmtSize(e.usage)}${e.quota ? ` من ${fmtSize(e.quota)} يسمح بها المتصفح` : ''}`) : null,
     lo.length ? el('p', {}, 'على هذا الجهاز فقط، لأن حجمها أو نوعها لا يدخل السحابة: ' + lo.join('، ')) : null,
     el('div', { class: 'row' }, el('button', { type: 'button', class: 'soft', icon: 'zip', onclick() { body.closest('dialog').dispatchEvent(new Event('cancel', { cancelable: true })); IO.backup(); } }, 'نسخة احتياطية كاملة'), el('button', { type: 'button', class: 'soft', icon: 'restore', async onclick() { const [f] = await IO.pick('.zip,application/zip', false); if (f) { body.closest('dialog')?.dispatchEvent(new Event('cancel', { cancelable: true })); IO.restore(f); } } }, 'استرجاع نسخة')),
-    el('div', { class: 'row' }, el('span', { style: 'flex:1' }, 'النسخة ' + VERSION), window.claude?.use ? null : el('button', { type: 'button', class: 'soft', icon: 'flip', onclick: update }, 'تحديث التطبيق')));
+    el('div', { class: 'row' }, el('span', { style: 'flex:1' }, 'النسخة ' + VERSION), el('button', { type: 'button', class: 'soft', icon: 'edit', onclick: penCheck }, 'فحص القلم'), window.claude?.use ? null : el('button', { type: 'button', class: 'soft', icon: 'flip', onclick: update }, 'تحديث التطبيق')));
   dialog('الإعدادات والحفظ', body, [{ label: 'تم', main: true, value: 1 }]);
 }
 export function init() {

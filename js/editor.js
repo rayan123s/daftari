@@ -125,7 +125,9 @@ function bgNext() {
   const r = vis(0, .15), mid = (r[1] + r[3]) / 2, far = vis(0, 1.1), miss = p => p.m.b && !p.miss && (!p.bg || p.bs < bgT(p) * .9), by = (a, b) => Math.abs(a.y + a.m.h / 2 - mid) - Math.abs(b.y + b.m.h / 2 - mid);
   return between(r[1], r[3]).filter(miss).sort(by)[0] || between(far[1], far[3]).filter(miss).sort(by)[0];
 }
+const inView2 = () => { const r = vis(0, 0); return between(r[1], r[3]).some(p => p.m.b && !p.bg); };
 async function bgQueue() {
+  if (tiles.busy && !inView2()) return;
   if (bgBusy) { const p = bgBusy.p; if (p && !inView(p, vis(0, 1.5))) IO.stopBg(bgBusy.key); return; }
   if (!bgNext() && !sharpNext()) return; const ses = session;
   try {
@@ -168,7 +170,7 @@ function chrome() {
 // ——— الطبقة الحيّة ———
 let inked = false;
 function overlay() {
-  if (inked) { lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, live.width, live.height); } inked = !!(cur?.draw || sel || laser.length); if (!inked) return; worldT(lg);
+  cur?.paint?.(); if (inked) { lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, live.width, live.height); } inked = !!(cur?.draw || sel || laser.length); if (!inked) return; worldT(lg);
   if (cur?.draw) { lg.save(); lg.translate(cur.p.x, cur.p.y); cur.draw(lg); lg.restore(); }
   if (sel) drawSel();
   if (laser.length) {
@@ -177,7 +179,7 @@ function overlay() {
     if (laser.length) requestAnimationFrame(overlay);
   }
 }
-let ovRaf = 0; const ov = () => { if (!ovRaf) ovRaf = requestAnimationFrame(() => { ovRaf = 0; overlay(); }); };
+let ovRaf = 0, ovT = 0; const ov = () => { if (!ovRaf) { ovT = performance.now(); ovRaf = requestAnimationFrame(() => { ovRaf = 0; overlay(); if (cur?.type === 'pen') penLog.frame = Math.max(penLog.frame, Math.round(performance.now() - ovT)); }); } };
 
 // ——— الحفظ والتراجع ———
 const pend = new Map();
@@ -185,7 +187,7 @@ function commit(p, after, bb, hist = true) {
   const before = p.objs; p.objs = after; if (hist) { undo.push({ p, a: before, b: after }); if (undo.length > 300) undo.shift(); redo = []; }
   queue(p); redraw(p, bb); btns();
 }
-function queue(p) { clearTimeout(pend.get(p)); const n = note; pend.set(p, setTimeout(() => save(p, n), 700)); }
+function queue(p, ms = 900) { clearTimeout(pend.get(p)); const n = note; pend.set(p, setTimeout(() => cur ? queue(p, 400) : save(p, n), ms)); }
 async function save(p, n) { clearTimeout(pend.get(p)); pend.delete(p); if (p.objs) try { await S.saveInk(n, p.m.i, p.objs); } catch (e) { console.warn(e); toast('تعذر الحفظ على الجهاز. افحص المساحة المتاحة.'); } }
 export const flush = () => Promise.all([...pend.keys()].map(p => save(p, note)));
 function step(from, to, key) {
@@ -203,12 +205,27 @@ const xy = e => [e.clientX - left, e.clientY - topY];
 const world = (x, y) => [(x - view.x) / view.s, (y - view.y) / view.s];
 const pageAt = (wx, wy) => pages.find(p => wy >= p.y - GAP / 2 && wy < p.y + p.m.h + GAP / 2 && wx > p.x - 30 && wx < p.x + p.m.w + 30);
 
+// سجل بسيط لحالة القلم، يطلع في الإعدادات لو احتجنا نعرف وين الخلل
+export const penLog = { strokes: 0, cancelled: 0, joined: 0, missed: 0, repeated: 0, gap: 0, frame: 0 };
+const KEEP = new Set(['f', 'b', 'r', 'p', 'h', 'e']);
+// Safari يكرر نقاط القلم أحيانًا أو يرسلها متأخرة، فناخذ الجديد فقط
+function feed(e) {
+  const l = e.getCoalescedEvents?.() || [], c0 = cur, [ex, ey] = xy(e), seen = c0.seen ||= []; let took = false;
+  if (e.pointerType === 'pen') { const d = e.timeStamp - (c0.at || e.timeStamp); if (d > penLog.gap && d < 500 && Math.hypot(ex - c0.px, ey - c0.py) > 25) penLog.gap = Math.round(d); c0.at = e.timeStamp; }
+  const put = (a, b, c) => { c0.px = a; c0.py = b; seen.push(a, b); if (seen.length > 64) seen.splice(0, 2); took = true; cur.move(...local(a, b), c.pressure, c); };
+  for (const c of l) {
+    if (cur !== c0) return; const [a, b] = xy(c); let dup = c.timeStamp < c0.ts; for (let i = 0; i < seen.length && !dup; i += 2) dup = seen[i] === a && seen[i + 1] === b && c.timeStamp <= c0.ts;
+    if (dup) { penLog.repeated++; continue; } c0.ts = c.timeStamp; if (a !== c0.px || b !== c0.py) put(a, b, c);
+  }
+  if (!took && cur === c0 && (ex !== c0.px || ey !== c0.py)) put(ex, ey, e);      // مهما صار، الخط يوصل لمكان القلم
+}
+const palm = e => prefs.pen && (pen || e.timeStamp - lastPen < 500 || Math.max(e.width || 0, e.height || 0) > 70);
 stage.addEventListener('pointerdown', e => {
   if (e.target.closest('button,textarea,.selbar,.vid')) return;
   e.preventDefault(); cancelAnimationFrame(inert); inert = 0; const [x, y] = xy(e);
   if (editing) { commitText(); if (T.tool === 't' && e.pointerType !== 'touch') return; }
   if (e.pointerType === 'touch') {
-    if (pen || e.timeStamp - lastPen < 120) return;
+    if (pen || palm(e)) return;
     touches.set(e.pointerId, { x, y, x0: x, y0: y });
     if (touches.size === 1) tapInfo = { t: e.timeStamp, n: 1, mv: false }; else if (tapInfo) tapInfo.n = Math.max(tapInfo.n, touches.size);
     try { stage.setPointerCapture(e.pointerId); } catch {}
@@ -216,17 +233,17 @@ stage.addEventListener('pointerdown', e => {
     return;
   }
   if (e.pointerType === 'mouse' && (e.button === 1 || e.button === 2 || space)) { g = { mouse: e.pointerId, x, y, vx: 0, vy: 0, live: true }; stage.setPointerCapture(e.pointerId); return; }
-  if (e.pointerType === 'pen') { pen = true; touches.clear(); g = null; if (!prefs.pen) { pref('pen', 1); } }
+  if (e.pointerType === 'pen') { if (cur) { penLog.missed++; finish(true); } pen = true; touches.clear(); g = null; if (!prefs.pen) { pref('pen', 1); } }
   try { stage.setPointerCapture(e.pointerId); } catch {}
   start(e, x, y);
 });
 stage.addEventListener('pointermove', e => {
   const [x, y] = xy(e);
   if (cur && e.pointerId === cur.id) {
-    e.preventDefault(); const evs = e.getCoalescedEvents?.() || []; cur.alt = e.shiftKey;
-    for (const c of evs.length ? evs : [e]) { const [a, b] = xy(c); cur.move(...local(a, b), c.pressure, c); }
-    ov(); return;
+    e.preventDefault(); cur.alt = e.shiftKey; feed(e); ov(); return;
   }
+  // القلم على الشاشة وما وصلت بداية الضربة، فنبدأها من هنا بدل ما تضيع
+  if (e.pointerType === 'pen' && !cur && (e.buttons & 1) && e.pressure > 0 && KEEP.has(T.tool) && !sel && !editing) { penLog.missed++; pen = true; touches.clear(); g = null; try { stage.setPointerCapture(e.pointerId); } catch {} start(e, x, y); return; }
   if (e.pointerType === 'touch') {
     const t = touches.get(e.pointerId); if (!t) return; t.x = x; t.y = y;
     if (Math.hypot(x - t.x0, y - t.y0) > 9 && tapInfo) tapInfo.mv = true;
@@ -238,15 +255,18 @@ stage.addEventListener('pointermove', e => {
 let eraserDot = null;
 function dot() { const d = $('#dot'); const show = T.tool === 'e' && eraserDot; d.hidden = !show; if (show) { const r = T.e.w * view.s; d.style.cssText = `width:${r}px;height:${r}px;transform:translate(${eraserDot[0] - r / 2}px,${eraserDot[1] - r / 2}px)`; } }
 stage.addEventListener('pointerleave', () => { eraserDot = null; dot(); });
+// انقطاع من النظام ما يرمي اللي انكتب: نحفظه مثل ما هو
+function finish(ok) { const c = cur; cur = null; clearTimeout(c.hold); ok || c.keep ? c.end?.() : c.cancel?.(); overlay(); if (tiles.busy) { tiles.busy = false; tiles.wake(); bgQueue(); } }
 function up(e, cancelled) {
-  if (cur && e.pointerId === cur.id) { const c = cur; cur = null; clearTimeout(c.hold); cancelled ? c.cancel?.() : c.end?.(); overlay(); }
+  if (cur && e.pointerId === cur.id) { if (cancelled) penLog.cancelled++; finish(!cancelled); }
   if (e.pointerType === 'pen') { pen = false; lastPen = e.timeStamp; eraserDot = null; dot(); }
   if (g?.mouse === e.pointerId) g = null;
   if (touches.delete(e.pointerId)) {
     if (!touches.size) {
       const quick = tapInfo && !tapInfo.mv && !cancelled && e.timeStamp - tapInfo.t < 280;
-      if (quick && tapInfo.n === 2) doUndo(); else if (quick && tapInfo.n === 3) doRedo();
-      else if (quick && !T.finger) { const [x, y] = xy(e); if (sel && !onSel(x, y)) clearSel(); if (tapObj(x, y)) { lastTap = 0; g = null; tapInfo = null; return; } if (e.timeStamp - lastTap < 320) dbl(x, y); lastTap = e.timeStamp; }
+      const tap2 = quick && !(prefs.pen && e.timeStamp - lastPen < 1200);
+      if (tap2 && tapInfo.n === 2) doUndo(); else if (tap2 && tapInfo.n === 3) doRedo();
+      else if (quick && tapInfo.n === 1 && !T.finger) { const [x, y] = xy(e); if (sel && !onSel(x, y)) clearSel(); if (tapObj(x, y)) { lastTap = 0; g = null; tapInfo = null; return; } if (e.timeStamp - lastTap < 320) dbl(x, y); lastTap = e.timeStamp; }
       else if (g?.live) fling(); g = null; tapInfo = null;
     } else gest(true);
   }
@@ -284,10 +304,11 @@ function start(e, x, y) {
   if (sel) clearSel();
   if (t === 'x') { laser.push({ x: wx, y: wy, t: performance.now(), up: true }); cur = { id: e.pointerId, p: { x: 0, y: 0 }, move(a, b) { laser.push({ x: a, y: b, t: performance.now() }); } }; return; }
   const p = pageAt(wx, wy); if (!p || !p.objs) return;
-  const lx = wx - p.x, ly = wy - p.y, pr = e.pointerType === 'pen' ? e.pressure : .5, ctx = { id: e.pointerId, p, type: e.pointerType };
+  const lx = wx - p.x, ly = wy - p.y, pr = e.pointerType === 'pen' ? e.pressure : .5, ctx = { id: e.pointerId, p, type: e.pointerType, ts: -1, keep: e.pointerType === 'pen' && t !== 'g' && t !== 't' };
+  tiles.busy = true; if (e.pointerType === 'pen') penLog.strokes++;
   // لمسة على صوت أو مقطع تشغّله، ولو تحرك القلم نكمل كتابة عادية
   const md = t !== 'l' && t !== 'e' && t !== 'g' && mediaAt(p, lx, ly);
-  if (md) { cur = { ...ctx, move(a, b, q, ev) { if (Math.hypot(a - lx, b - ly) < 6 / view.s) return; begin(t, ctx, lx, ly, pr); cur.move(a, b, q, ev); }, end: () => hit(md) }; return; }
+  if (md) { cur = { ...ctx, move(a, b, q, ev) { if (Math.hypot(a - lx, b - ly) < 6 / view.s) return; begin(t, ctx, lx, ly, pr); cur.move(a, b, q, ev); }, end: () => hit(md), keep: false }; return; }
   begin(t, ctx, lx, ly, pr); ov();
 }
 function begin(t, ctx, lx, ly, pr) {
@@ -295,15 +316,22 @@ function begin(t, ctx, lx, ly, pr) {
   if (isPen(t)) ink(ctx, t, lx, ly, pr); else if (t === 'e') erase(ctx, lx, ly); else if (t === 'sh') shape(ctx, lx, ly); else if (t === 'l') lasso(ctx, lx, ly); else if (t === 'm') tape(ctx, lx, ly); else if (t === 'g') area(ctx, lx, ly);
   else if (t === 't') { cur = { ...ctx, move() {}, end() { const o = [...p.objs].reverse().find(o => o.k === 't' && K.hits(o, lx, ly, 6)); text(p, o, lx, ly); } }; }
 }
-function cancel() { if (cur) { clearTimeout(cur.hold); cur.cancel?.(); cur = null; overlay(); } }
+function cancel() { if (cur) { clearTimeout(cur.hold); cur.cancel?.(); cur = null; tiles.busy = false; overlay(); } }
 
+let lastInk = null;
 function ink(ctx, k, x, y, pr) {
-  const { c, w, st } = T[k], p = ctx.p, sim = ctx.type !== 'pen' && k !== 'h' ? 1 : 0, dark = isDark(p); let pts = [x, y, pr || .1], snap = null, hx = x, hy = y, still = 0;
+  const { c, w, st } = T[k], p = ctx.p, sim = ctx.type !== 'pen' && k !== 'h' ? 1 : 0, dark = isDark(p); let pts = [x, y, pr || .1], snap = null, hx = x, hy = y, old = null;
+  // انقطاع قصير جدًا في نفس المكان: نكمّل نفس الخط
+  if (ctx.type === 'pen' && lastInk && lastInk.p === p && lastInk.k === k && p.objs.at(-1) === lastInk.o && performance.now() - lastInk.t < 60 && Math.hypot(lastInk.x - x, lastInk.y - y) * view.s < 8) { old = lastInk; pts = [...old.pts, x, y, pr || .1]; penLog.joined++; }
   live.classList.toggle('hl', k === 'h' && !dark);
-  const arm = () => { clearTimeout(cur.hold); if (T.hold) cur.hold = setTimeout(() => { if (!cur) return; const r = K.recognise(pts); if (r) { snap = { ...r, ex: hx, ey: hy }; ov(); } }, 520); };
+  const arm = () => { clearTimeout(cur.hold); if (T.hold) cur.hold = setTimeout(() => { if (!cur) return; const r = K.recognise(pts, 60 / view.s); if (r) { const b = K.joinBB(r.pts.flatMap((v, i) => i % 3 ? [] : [[v, r.pts[i + 1], v, r.pts[i + 1]]])); snap = { ...r, from: r.pts, cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2, ex: hx, ey: hy }; navigator.vibrate?.(8); ov(); } }, 560); };
   cur = { ...ctx,
     move(nx, ny, q) {
-      if (snap) { if (snap.kind === 'line') snap.pts = K.shapePts('line', snap.pts[0], snap.pts[1], nx, ny); return; }
+      if (snap) {                              // والقلم ثابت: الخط يلحق القلم، والشكل يكبر ويصغر معه
+        if (snap.kind === 'line') { const [ax, ay] = snap.pts, L = Math.hypot(nx - ax, ny - ay); snap.pts = K.shapePts('line', ax, ay, Math.abs(nx - ax) < L * .03 ? ax : nx, Math.abs(ny - ay) < L * .03 ? ay : ny); }
+        else { const s = clamp(Math.hypot(nx - snap.cx, ny - snap.cy) / (Math.hypot(snap.ex - snap.cx, snap.ey - snap.cy) || 1), .15, 8); snap.pts = snap.from.map((v, i) => i % 3 === 0 ? snap.cx + (v - snap.cx) * s : i % 3 === 1 ? snap.cy + (v - snap.cy) * s : v); }
+        return;
+      }
       const n = pts.length, d = Math.hypot(nx - pts[n - 3], ny - pts[n - 2]); if (d < .4 / view.s) return;
       if (k === 'h' && (st || cur.alt)) pts = [pts[0], pts[1], .5, nx, Math.abs(ny - pts[1]) < 14 ? pts[1] : ny, .5];
       else pts.push(nx, ny, sim ? .5 : q || .1);
@@ -315,8 +343,10 @@ function ink(ctx, k, x, y, pr) {
     },
     end() {
       const o = snap ? K.mkStroke(k === 'h' ? 'h' : 'l', c, k === 'h' ? w : w * .9, snap.pts, { ...(snap.z && { z: 1 }), ...(k === 'h' && { g: 1 }) }) : K.mkStroke(k, c, w, pts, sim ? { s: 1 } : {});
-      add(p, o);
-    } };
+      if (old) { p.objs = p.objs.filter(q => q !== old.o); undo.pop(); redraw(p, K.bbox(old.o)); }
+      add(p, o); lastInk = snap || k === 'h' ? null : { p, k, o, pts, x: pts.at(-3), y: pts.at(-2), t: performance.now() };
+      if (snap && k !== 'h') { select(p, [o], true); }
+    }, cancel() {} };
   arm();
 }
 // إضافة عنصر: نرسمه فوق الموجود مباشرة بدون إعادة رسم الصفحة
@@ -326,7 +356,7 @@ function add(p, o) {
   tiles.stamp(onPage(p, K.bbox(o)), g => { g.translate(p.x, p.y); g.beginPath(); g.rect(0, 0, p.m.w, p.m.h); g.clip(); K.drawObj(g, o, isDark(p), id => IO.image(id, () => later(p))); });
 }
 function erase(ctx, x, y) {
-  const p = ctx.p, before = p.objs, { m, w, hl } = T.e, r = w / 2; let lx = x, ly = y;
+  const p = ctx.p, before = p.objs, { m, w, hl } = T.e, r = w / 2; let lx = x, ly = y, hot = null; const paint = () => { if (hot) { const b = hot; hot = null; redraw(p, b); } };
   const at = (x, y) => {
     let bb = null; const out = [];
     for (const o of p.objs) {
@@ -334,10 +364,10 @@ function erase(ctx, x, y) {
       if (m === 'part') { const q = K.split(o, x, y, r); if (q[0] === o) { out.push(o); continue; } out.push(...q); }
       bb = bb ? K.joinBB([bb, K.bbox(o)]) : K.bbox(o);
     }
-    if (bb) { p.objs = out; redraw(p, bb); }
+    if (bb) { p.objs = out; hot = hot ? K.joinBB([hot, bb]) : bb; }
   };
   const mv = (nx, ny) => { const d = Math.hypot(nx - lx, ny - ly), n = Math.max(1, Math.ceil(d / r)); for (let i = 1; i <= n; i++) at(lx + (nx - lx) * i / n, ly + (ny - ly) * i / n); lx = nx; ly = ny; eraserDot = [(nx + p.x) * view.s + view.x, (ny + p.y) * view.s + view.y]; dot(); };
-  cur = { ...ctx, move: mv, end() { const a = p.objs; if (a !== before) { p.objs = before; commit(p, a, [0, 0, 0, 0]); } }, cancel() { p.objs = before; render(p); } };
+  cur = { ...ctx, move: mv, paint, end() { paint(); const a = p.objs; if (a !== before) { p.objs = before; commit(p, a, [0, 0, 0, 0]); } }, cancel() { p.objs = before; render(p); } };
   mv(x, y);
 }
 function shape(ctx, x, y) {
@@ -347,7 +377,7 @@ function shape(ctx, x, y) {
     if (!K.closedShape(k)) { const d = Math.hypot(dx, dy); if (Math.abs(dy) < d * .035) dy = 0; if (Math.abs(dx) < d * .035) dx = 0; }
     pts = Math.hypot(dx, dy) > 4 ? K.shapePts(k, x, y, x + dx, y + dy) : null; },
     draw(g) { if (pts) K.drawObj(g, { k: 'l', c, w }, isDark(p), null, (K.linePath(pts, false, K.closedShape(k)))); },
-    end() { if (pts) add(p, K.mkStroke('l', c, w, pts, K.closedShape(k) ? { z: 1 } : {})); } };
+    end() { if (!pts) return; const o = K.mkStroke('l', c, w, pts, K.closedShape(k) ? { z: 1 } : {}); add(p, o); select(p, [o], true); } };
 }
 
 // شريط الإخفاء: اسحب لتغطي الجواب، والمسه ليظهر أو يختفي
@@ -440,23 +470,46 @@ function lasso(ctx, x, y) {
       if (list.length) select(p, list);
     } };
 }
-function select(p, list) { sel = { p, ids: new Set(list.map(o => o.i)), list, bb: K.joinBB(list.map(K.bbox)), s: 1, dx: 0, dy: 0 }; placeBar(true); overlay(); }
+function select(p, list, soft) { const one = list.length === 1 && list[0].k === 'l' ? list[0] : null; clearTimeout(softT); if (soft) softT = setTimeout(() => sel?.soft && !cur && clearSel(), 7000);
+  sel = { soft, one, line: one && !one.z && K.points(one).length === 6, p, ids: new Set(list.map(o => o.i)), list, bb: K.joinBB(list.map(K.bbox)), s: 1, dx: 0, dy: 0 }; if (soft) $('.selbar')?.remove(); else placeBar(true); overlay(); }
+let softT = 0;
 function clearSel() { if (!sel) return; const sel0 = sel; sel = null; const { p, bb } = sel0; $('.selbar')?.remove(); if (hidden) { hidden = null; redraw(p, bb); } overlay(); }
 const selBox = () => { const { bb, p, s, dx, dy } = sel, x = bb[0] + dx, y = bb[1] + dy; return [(x + p.x) * view.s + view.x, (y + p.y) * view.s + view.y, (bb[2] - bb[0]) * s * view.s, (bb[3] - bb[1]) * s * view.s]; };
-function onSel(x, y) { if (!sel) return false; const [a, b, w, h] = selBox(); return x > a - 14 && x < a + w + 24 && y > b - 14 && y < b + h + 24; }
+// مقابض الخط والشكل: طرفا الخط، ومنتصف اليمين والأسفل والزاوية للشكل
+function grips() {
+  if (!sel?.one || sel.drag) return []; const [x, y, w, h] = selBox(), P = K.points(sel.one), S = (a, b) => [(a + sel.p.x) * view.s + view.x, (b + sel.p.y) * view.s + view.y];
+  return sel.line ? [['a', ...S(P[0], P[1])], ['b', ...S(P[3], P[4])]] : [['x', x + w + 5, y + h / 2], ['y', x + w / 2, y + h + 5]];
+}
+const gripAt = (x, y) => grips().find(([, a, b]) => Math.hypot(a - x, b - y) < 24)?.[0];
+function onSel(x, y) { if (!sel) return false; if (gripAt(x, y)) return true;
+  if (sel.soft || sel.line) { const [a, b] = world(x, y), [c, d, w, h] = selBox(); if (!sel.line && Math.hypot(x - c - w - 5, y - d - h - 5) < 26) return true; return K.hits(sel.one, a - sel.p.x, b - sel.p.y, 13 / view.s); }
+  const [a, b, w, h] = selBox(); return x > a - 14 && x < a + w + 24 && y > b - 14 && y < b + h + 24; }
 function drawSel() {
   const { p, bb, s, dx, dy, list, drag } = sel;
-  if (drag) { lg.save(); lg.translate(p.x + bb[0] + dx, p.y + bb[1] + dy); lg.scale(s, s); lg.translate(-bb[0], -bb[1]); for (const o of list) K.drawObj(lg, o, isDark(p), IO.image); lg.restore(); }
-  const [x, y, w, h] = selBox(); lg.save(); lg.setTransform(dpr, 0, 0, dpr, 0, 0); lg.strokeStyle = '#9c3d2e'; lg.lineWidth = 1.6; lg.setLineDash([6, 5]); lg.strokeRect(x - 5, y - 5, w + 10, h + 10);
-  lg.setLineDash([]); lg.fillStyle = '#9c3d2e'; lg.beginPath(); lg.arc(x + w + 5, y + h + 5, 9, 0, 7); lg.fill(); lg.strokeStyle = '#fff'; lg.lineWidth = 2.5; lg.stroke(); lg.restore();
+  if (drag) { lg.save(); lg.translate(p.x + bb[0] + dx, p.y + bb[1] + dy); lg.scale(s, s);
+    const w = bb[2] - bb[0], h = bb[3] - bb[1]; if (list.length > 6 && !sel.pic) { const k = Math.min(view.s * dpr, 3000 / Math.max(w, h)), c = el('canvas', { width: Math.max(1, w * k), height: Math.max(1, h * k) }), g = c.getContext('2d'); g.scale(k, k); g.translate(-bb[0], -bb[1]); for (const o of list) K.drawObj(g, o, isDark(p), IO.image); sel.pic = c; }
+    if (sel.pic) lg.drawImage(sel.pic, 0, 0, w, h); else { lg.translate(-bb[0], -bb[1]); for (const o of list) K.drawObj(lg, o, isDark(p), IO.image); } lg.restore(); }
+  const [x, y, w, h] = selBox(), ball = (a, b, r) => { lg.fillStyle = '#9c3d2e'; lg.beginPath(); lg.arc(a, b, r, 0, 7); lg.fill(); lg.strokeStyle = '#fff'; lg.lineWidth = 2.5; lg.stroke(); }; lg.save(); lg.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (!sel.line) { lg.strokeStyle = '#9c3d2e'; lg.lineWidth = 1.6; lg.setLineDash([6, 5]); lg.strokeRect(x - 5, y - 5, w + 10, h + 10); lg.setLineDash([]); ball(x + w + 5, y + h + 5, 9); }
+  for (const [, a, b] of grips()) ball(a, b, sel.line ? 9 : 7); lg.restore();
+}
+// سحب مقبض: طرف الخط، أو توسيع الشكل من جهة واحدة
+function stretch(e, k) {
+  const S0 = sel, o = S0.one, p = S0.p, P = K.points(o), [x0, y0, x1, y1] = K.ptsBB(o); let now = null; $('.selbar')?.remove(); hidden = S0.ids; redraw(p, S0.bb); S0.drag = false; S0.stretch = true;
+  cur = { id: e.pointerId, p, keep: true, type: e.pointerType, move(a, b) {
+    let q = [...P]; if (k === 'a' || k === 'b') { const i = k === 'a' ? 0 : 3, j = 3 - i, L = Math.hypot(a - P[j], b - P[j + 1]); q[i] = Math.abs(a - P[j]) < L * .03 ? P[j] : a; q[i + 1] = Math.abs(b - P[j + 1]) < L * .03 ? P[j + 1] : b; }
+    else { const c = k === 'x' ? 0 : 1, lo = c ? y0 : x0, s = Math.max(.05, ((c ? b : a) - lo) / ((c ? y1 : x1) - lo || 1)); q = P.map((v, i) => i % 3 === c ? lo + (v - lo) * s : v); }
+    now = { ...K.mkStroke('l', o.c, o.w, q, { ...(o.z && { z: 1 }) }), i: o.i, ...(o.r && { r: o.r, a: o.a }) }; sel = { ...S0, one: now, list: [now], bb: K.bbox(now), stretch: true };
+  }, draw(g) { K.drawObj(g, now || o, isDark(p)); }, end() { hidden = null; if (now) { commit(p, p.objs.map(q => q.i === o.i ? now : q), K.joinBB([S0.bb, K.bbox(now)])); select(p, [now], S0.soft); } else { redraw(p, S0.bb); select(p, [o]); } }, cancel() { hidden = null; redraw(p, S0.bb); select(p, [o], S0.soft); } };
 }
 function grab(e, x, y) {
-  const S0 = sel, [bx, by, bw, bh] = selBox(), scale = Math.hypot(x - bx - bw - 5, y - by - bh - 5) < 28, w = S0.bb[2] - S0.bb[0], h = S0.bb[3] - S0.bb[1]; let sx, sy;
-  cur = { id: e.pointerId, p: S0.p, move(a, b) {
+  clearTimeout(softT); const gr = gripAt(x, y); if (gr) return stretch(e, gr);
+  const S0 = sel, [bx, by, bw, bh] = selBox(), scale = !S0.line && Math.hypot(x - bx - bw - 5, y - by - bh - 5) < 28, w = S0.bb[2] - S0.bb[0], h = S0.bb[3] - S0.bb[1]; let sx, sy;
+  cur = { id: e.pointerId, p: S0.p, keep: true, type: e.pointerType, move(a, b) {
     if (sx == null) { sx = a; sy = b; } if (!S0.drag && Math.hypot(a - sx, b - sy) < 2 / view.s) return;
-    if (!S0.drag) { S0.drag = true; hidden = S0.ids; $('.selbar')?.remove(); redraw(S0.p, S0.bb); }
+    if (!S0.drag) { S0.drag = true; hidden = S0.ids; $('.selbar')?.remove(); S0.list.length > 30 ? tiles.dirty(onPage(S0.p, S0.bb)) : redraw(S0.p, S0.bb); }      // التحديد الكبير على دفعات حتى ما يتجمد
     if (scale) S0.s = clamp(((a - S0.bb[0]) * w + (b - S0.bb[1]) * h) / (w * w + h * h || 1), .08, 12); else { S0.dx = a - sx; S0.dy = b - sy; }
-  }, end() { if (S0.drag) drop(S0); else { placeBar(true); if (S0.list.length === 1 && S0.list[0].k === 's' && !scale) hit(S0.list[0]); } }, cancel() { S0.drag = false; S0.s = 1; S0.dx = S0.dy = 0; hidden = null; render(); } };
+  }, end() { if (S0.drag) drop(S0); else { S0.soft = false; placeBar(true); if (S0.list.length === 1 && S0.list[0].k === 's' && !scale) hit(S0.list[0]); } }, cancel() { S0.drag = false; S0.s = 1; S0.dx = S0.dy = 0; hidden = null; render(); } };
 }
 function drop(z) {
   const { p, bb, s, dx, dy, ids } = z, cx = (bb[0] + bb[2]) / 2 + dx, cy = (bb[1] + bb[3]) / 2 + dy, q = pageAt(cx + p.x, cy + p.y);
@@ -464,7 +517,7 @@ function drop(z) {
   if (q && q !== p && q.objs) {
     const there = moved.map(o => K.transform(o, 1, 0, 0, p.x - q.x, p.y - q.y)), a = p.objs, a2 = q.objs, b2 = [...q.objs, ...there];
     p.objs = rest; q.objs = b2; undo.push({ p, a, b: rest, q, a2, b2 }); redo = []; queue(p); queue(q); btns(); redraw(p, bb); redraw(q, K.joinBB(there.map(K.bbox))); select(q, there);
-  } else { const m = new Map(moved.map(o => [o.i, o])); commit(p, p.objs.map(o => m.get(o.i) || o), K.joinBB([bb, ...moved.map(K.bbox)])); select(p, moved); }
+  } else { const m = new Map(moved.map(o => [o.i, o])); commit(p, p.objs.map(o => m.get(o.i) || o), K.joinBB([bb, ...moved.map(K.bbox)])); select(p, moved, z.soft); }
 }
 const named = (b, t) => { b.classList.add('named'); b.append(el('span', {}, t)); return b; };
 function placeBar(fresh) {
@@ -576,7 +629,7 @@ export function paperForm(v, sizes = true) {
 
 // ——— صينية الأقلام ———
 const PIC = { f: 'ink', b: 'ball', r: 'brush', p: 'pencil', h: 'hl', e: 'eraser' };
-const SHAPES = { line: 'خط', arrow: 'سهم', rect: 'مستطيل', ellipse: 'دائرة', tri: 'مثلث' };
+const SHAPES = { line: 'خط', arrow: 'سهم', rect: 'مربع', ellipse: 'دائرة', tri: 'مثلث', heart: 'قلب', star: 'نجمة' };
 const EXTRA = { t: ['text', 'نص'], sh: ['shapes', 'شكل'], m: ['tape', 'شريط'], x: ['laser', 'ليزر'] };
 const tray = $('#tray');
 function setTool(t) { commitText(); if (t !== 'l') clearSel(); if (T.tool !== t) { T.last = T.tool; T.tool = t; } if (isPen(t) && t !== 'h') T.pen = t; saveT(); drawTray(); }
@@ -603,7 +656,7 @@ function options(key) {
   const fill = () => {
     const k = T.tool, c = conf(), rg = RANGE[k], kf = k === 't' ? 'fs' : 'w', out = [];
     if (key === 'pen') out.push(el('div', { class: 'kinds' }, ['f', 'b', 'r', 'p'].map(q => { const b = el('button', { type: 'button', class: k === q ? 'on' : '', onclick() { setTool(q); fill(); } }); b.innerHTML = icon(PIC[q]); b.append(el('small', {}, PENS[q].replace('قلم ', ''))); b.setAttribute('aria-label', PENS[q]); b.setAttribute('aria-pressed', k === q); return b; })));
-    if (k === 'sh') out.push(el('div', { class: 'kinds' }, Object.entries(SHAPES).map(([q, n]) => { const b = el('button', { type: 'button', class: c.k === q ? 'on' : '', onclick() { c.k = q; saveT(); drawTray(); fill(); } }); b.innerHTML = icon(q); b.append(el('small', {}, n)); b.setAttribute('aria-pressed', c.k === q); return b; })));
+    if (k === 'sh') out.push(el('div', { class: 'kinds four' }, Object.entries(SHAPES).map(([q, n]) => { const b = el('button', { type: 'button', class: c.k === q ? 'on' : '', onclick() { c.k = q; saveT(); drawTray(); fill(); } }); b.innerHTML = icon(q); b.append(el('small', {}, n)); b.setAttribute('aria-pressed', c.k === q); return b; })));
     if (k === 'e') out.push(seg([['part', 'جزئية'], ['all', 'الخط كامل']], c.m, v => { c.m = v; saveT(); fill(); }));
     if (c.c) out.push(lab('اللون'), el('div', { class: 'sws' }, (k === 'h' ? HL : prefs.colors || PALETTE).slice(0, 8).map(h => el('button', { type: 'button', class: 'dotc' + (c.c === h ? ' on' : ''), style: `--c:${h}`, 'aria-label': 'لون ' + h, onclick() { c.c = h; saveT(); drawTray(); fill(); } })), more(fill)));
     if (rg) {
