@@ -15,7 +15,7 @@ export function cover(cv = {}, name = '', cls = '') {
   if (name && cls) c.append(el('div', { class: 'lb', dir: 'auto' }, name)); return c;
 }
 const count = (n, one, two, few, many) => n === 1 ? one : n === 2 ? two : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
-const VERSION = 10;
+const VERSION = 11;
 let sec = prefs.sec || 'all', folder = null, q = '', deck = null;
 const DOC = new Set(['note', 'folder', 'file']);
 const lib = $('#library'), grid = $('#grid');
@@ -45,7 +45,7 @@ function paint() {
   const cr = []; for (let f = S.items.get(F?.parent); f; f = S.items.get(f.parent)) { const id = f.id; cr.unshift(el('button', { onclick: () => go('folders', id) }, f.name), el('i', { icon: 'left' })); }
   $('#crumbs').replaceChildren(...(own && deck ? [el('button', { onclick: () => go('cards') }, 'كل المجموعات'), el('i', { icon: 'left' }), el('span', {}, D.name)] : folder && !q ? [el('button', { onclick: () => go('folders') }, 'المجلدات'), el('i', { icon: 'left' }), ...cr, el('span', {}, F.name)] : []));
   const by = prefs.sort || 'o', items = list(); if (sec !== 'recent' || q) items.sort((a, b) => (b.t === 'folder') - (a.t === 'folder') || (by === 'name' ? a.name.localeCompare(b.name, 'ar', { numeric: true }) : (b[by] || 0) - (a[by] || 0)));
-  $('#new').hidden = sec === 'trash' && !folder || own && (sec === 'tasks' || !!deck); $('#import').hidden = sec === 'trash' && !folder || own || fo;
+  $('#new').hidden = sec === 'trash' && !folder || own && (sec === 'tasks' || !!deck); $('#paste').hidden = $('#import').hidden = sec === 'trash' && !folder || own || fo;
   grid.classList.toggle('own', own && (sec === 'tasks' || !!deck));
   if (own) { if (sec === 'tasks') { const v = Tasks.view(); if (grid.firstChild !== v || grid.children.length > 1) grid.replaceChildren(v); } else if (deck) grid.replaceChildren(Cards.deckView(D)); else { const L = Cards.decks(); grid.replaceChildren(...(L.length ? L.map(card) : [empty()])); } return status(); }
   if (!items.length) grid.replaceChildren(empty()); else {
@@ -118,11 +118,15 @@ async function dup(i) {
   for (const m of i.pages) { const p = { ...m, i: uid() }; pages.push(p); const o = await S.loadInk(m.i); if (o.length) { pr[p.i] = Date.now(); await S.put('inks', { id: p.i, u: pr[p.i], o }); } }
   n.pages = pages; await S.saveItem(n); for (const p of Object.keys(pr)) await S.mark('p:' + p + ':' + n.id);
 }
-async function pickFolder(i) {
-  const box = el('div', { class: 'moves' }), fs = live().filter(f => f.t === 'folder' && f.id !== i.id); let done;
-  const add = (id, name, d) => box.append(el('button', { type: 'button', class: (i.parent || null) === id ? 'on' : '', icon: id ? 'folder' : 'book', style: `margin-inline-start:${d * 22}px`, onclick() { moveTo(i, id); box.closest('dialog').dispatchEvent(new Event('cancel', { cancelable: true })); } }, el('span', {}, name)));
+function folderList(cur, pick, skip) {
+  const box = el('div', { class: 'moves' }), fs = live().filter(f => f.t === 'folder' && f.id !== skip);
+  const add = (id, name, d) => box.append(el('button', { type: 'button', class: cur === id ? 'on' : '', icon: id ? 'folder' : 'book', style: `margin-inline-start:${d * 22}px`, onclick: () => pick(id) }, el('span', {}, name)));
   add(null, 'كل الدفاتر', 0); const walk = (p, d) => fs.filter(f => (S.items.get(f.parent) ? f.parent : null) === p).forEach(f => { add(f.id, f.name, d); walk(f.id, d + 1); }); walk(null, 0);
-  if (!fs.length) box.append(el('p', {}, 'ما عندك مجلدات بعد. أنشئ واحدًا من قسم المجلدات.')); void done;
+  return box;
+}
+async function pickFolder(i) {
+  const box = folderList(i.parent || null, id => { moveTo(i, id); box.closest('dialog').dispatchEvent(new Event('cancel', { cancelable: true })); }, i.id);
+  if (box.children.length === 1) box.append(el('p', {}, 'ما عندك مجلدات بعد. أنشئ واحدًا من قسم المجلدات.'));
   dialog('نقل إلى', box, [{ label: 'إلغاء', value: null }]);
 }
 function coverForm(cv, nameOf) {
@@ -142,14 +146,18 @@ export async function newNote() {
 }
 const create = () => sec === 'cards' ? Cards.newDeck(id => { deck = id; draw(); }) : sec === 'folders' && !folder ? newFolder() : newNote();
 async function newFolder() { const n = await ask('مجلد جديد', '', 'إنشاء'); if (n) { await S.saveItem(S.newItem('folder', n, folder, { c: Math.floor(Math.random() * COLORS.length) })); } }
-async function take(files) { const m = await IO.importFiles(files, folder); if (m.length === 1 && m[0].t === 'note') openItem(m[0]); else if (m.length) toast(`انضاف ${m.length} من الملفات`); }
+async function take(files, to = folder) { const m = await IO.importFiles(files, to); if (m.length === 1 && m[0].t === 'note') openItem(m[0]); else if (m.length) toast(`انضاف ${m.length} من الملفات`); }
 // Safari ما يعطي الموقع ملف PDF منسوخًا، فالاختصار ينسخه كنص Base64
 async function pasteFile() {
   let t; try { t = await navigator.clipboard.readText(); } catch { return toast('ما قدرت أقرأ الملف. جرّب مرة ثانية واضغط «لصق» لما تطلع لك.'); }
   let u; try { u = Uint8Array.from(atob(t), c => c.charCodeAt(0)); } catch { u = []; }
   const k = [['pdf', 'application/pdf', '%PDF'], ['png', 'image/png', '\x89PNG'], ['jpg', 'image/jpeg', '\xff\xd8\xff']].find(k => [...k[2]].every((c, i) => u[i] === c.charCodeAt(0)));
   if (!k) return toast('ما لقيت ملفًا منسوخًا. شارك الملف واختر «دفتري» أول، ثم ارجع هنا.');
-  const n = await ask('اسم الدفتر', 'ملف ' + fmtDate(Date.now()), 'إضافة'); if (n) take([new File([u], `${n}.${k[0]}`, { type: k[1] })]);
+  let to = folder; const name = el('input', { type: 'text', id: 'pname', value: 'ملف ' + fmtDate(Date.now()), dir: 'auto', autocomplete: 'off' }), wrap = el('div');
+  const show = () => wrap.replaceChildren(folderList(to, id => { to = id; show(); })); show();
+  const mk = el('button', { type: 'button', class: 'soft', icon: 'folderPlus', async onclick() { const n = await ask('مجلد جديد', '', 'إنشاء'); if (!n) return; const f = S.newItem('folder', n, to, { c: Math.floor(Math.random() * COLORS.length) }); await S.saveItem(f); to = f.id; show(); } }, 'مجلد جديد');
+  if (!await dialog('وين تحط الملف؟', el('div', { class: 'form' }, el('label', { class: 'lab' }, 'الاسم', name), wrap, el('div', { class: 'row' }, mk)), [{ label: 'إلغاء', value: null }, { label: 'حطه هنا', main: true, value: 1 }])) return;
+  take([new File([u], `${name.value.trim().replace(/\//g, '-') || 'ملف'}.${k[0]}`, { type: k[1] })], to);
 }
 async function doImport() { const f = await IO.pick(''); if (f.length) take(f); }
 
@@ -174,7 +182,7 @@ async function storage() {
 }
 export function init() {
   $('#new').innerHTML = icon('plus'); $('#new').append(el('span', {}, 'دفتر جديد')); $('#import').innerHTML = icon('up') + '<span>استيراد</span>'; $('#sort').innerHTML = icon('sort'); $('#trashbtn').innerHTML = icon('trash'); $('#newfolder').innerHTML = icon('folderPlus'); $('#find i').innerHTML = icon('search');
-  $('#new').onclick = create; $('#newfolder').onclick = newFolder; $('#trashbtn').onclick = () => go('trash'); $('#import').onclick = e => menu(e.currentTarget, [{ icon: 'folder', label: 'من الملفات', run: doImport }, { icon: 'paste', label: 'لصق من المشاركة', run: pasteFile }]); $('#status').onclick = storage;
+  $('#new').onclick = create; $('#newfolder').onclick = newFolder; $('#trashbtn').onclick = () => go('trash'); $('#import').onclick = doImport; $('#paste').innerHTML = icon('paste') + '<span>ملف مشترك</span>'; $('#paste').onclick = pasteFile; $('#status').onclick = storage;
   $('#q').oninput = e => { q = e.target.value.trim(); draw(); };
   $('#sort').onclick = e => menu(e.currentTarget, [['o', 'آخر استخدام'], ['created', 'تاريخ الإنشاء'], ['name', 'الاسم']].map(([k, n]) => ({ icon: k === 'name' ? 'text' : 'clock', label: n, on: (prefs.sort || 'o') === k, run() { pref('sort', k); draw(); } })));
   on('items', draw); on('sync', () => !lib.hidden && status()); on('full', () => toast('مساحة الجهاز امتلأت. احذف ملفات لا تحتاجها أو خذ نسخة احتياطية.'));
