@@ -139,7 +139,21 @@ function drawMedia(g, o, img) {
   }
   g.restore();
 }
-export const showColor = (c, dark) => dark && c === INK ? '#ffffff' : c;
+// وضع الظلام: يقلب الإضاءة ويخلي اللون نفسه، فالأبيض أسود والأسود أبيض والأحمر يبقى أحمر فاتح
+export function flip(c, tint = '#ffffff', up = .6) {
+  const n = c[0] === '#' ? [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)) : c.match(/\d+/g).slice(0, 3).map(Number), lum = v => .3 * v[0] + .59 * v[1] + .11 * v[2], L = lum(n.map(x => { const i = 1 - x / 255; return 255 * (i + up * i * (1 - i)); })), d = L - lum(n);
+  const v = n.map(x => x + d), lo = Math.min(...v), hi = Math.max(...v), t = [1, 3, 5].map(i => parseInt(tint.slice(i, i + 2), 16) / 255);
+  return `rgb(${v.map((x, i) => Math.round((lo < 0 ? L + (x - L) * L / (L - lo) : hi > 255 ? L + (x - L) * (255 - L) / (hi - L) : x) * t[i]))})`;
+}
+export function nightBg(c, tint) {               // نفس الحساب على صورة الصفحة كاملة، على كرت الشاشة
+  const o = document.createElement('canvas'), g = c.getContext('2d'); o.width = c.width; o.height = c.height; o.getContext('2d').drawImage(c, 0, 0); g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = 'difference'; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.globalCompositeOperation = 'screen'; g.globalAlpha = .6; const q = document.createElement('canvas'); q.width = c.width; q.height = c.height; q.getContext('2d').drawImage(c, 0, 0); g.drawImage(q, 0, 0); q.width = 0; g.globalAlpha = 1;      // يقوّي الحروف النحيفة
+  g.globalCompositeOperation = 'color'; g.drawImage(o, 0, 0);
+  g.globalCompositeOperation = 'multiply'; g.fillStyle = tint; g.fillRect(0, 0, c.width, c.height); g.globalCompositeOperation = 'source-over'; o.width = 0; return c;
+}
+const dim = {}, isDim = c => dim[c] ??= /^#[\da-f]{6}$/i.test(c) && .3 * parseInt(c.slice(1, 3), 16) + .59 * parseInt(c.slice(3, 5), 16) + .11 * parseInt(c.slice(5, 7), 16) < 120;
+export const showColor = (c, dark) => !dark ? c : c === INK ? '#ffffff' : dark === 2 && isDim(c) ? flip(c, '#ffffff', 0) : c;      // 2: وضع الظلام، والحبر الغامق يفتح
 export function drawObj(ctx, o, dark, img, svgPath) {
   if (o.k === 'i') {
     const im = img?.(o.b);
@@ -150,7 +164,7 @@ export function drawObj(ctx, o, dark, img, svgPath) {
   if (o.k === 's') return drawMedia(ctx, o, img);
   const col = showColor(o.c, dark);
   if (o.k === 't') {
-    ctx.save(); if (o.bg) { ctx.fillStyle = o.bg; ctx.beginPath(); ctx.roundRect(o.x - 6, o.y - 2, o.w + 12, textLayout(o).h + 4, 5); ctx.fill(); } ctx.font = `${o.fs}px ${FONT}`; ctx.fillStyle = col; ctx.textBaseline = 'alphabetic';
+    ctx.save(); if (o.bg) { ctx.fillStyle = dark ? '#262626' : o.bg; ctx.beginPath(); ctx.roundRect(o.x - 6, o.y - 2, o.w + 12, textLayout(o).h + 4, 5); ctx.fill(); } ctx.font = `${o.fs}px ${FONT}`; ctx.fillStyle = col; ctx.textBaseline = 'alphabetic';
     textLayout(o).lines.forEach(([s, rtl], i) => { ctx.direction = rtl ? 'rtl' : 'ltr'; ctx.textAlign = rtl ? 'right' : 'left'; ctx.fillText(s.trimEnd(), rtl ? o.x + o.w : o.x, o.y + o.fs * (1.5 * i + 1.1)); });
     ctx.restore(); return;
   }
@@ -196,9 +210,9 @@ export function tplLines(t, w, h) {
   if (t === 'music') for (let y = 80; y < h - 60; y += 92) for (let i = 0; i < 5; i++) L.push([28, y + i * 9, w - 28, y + i * 9]);
   return { L, D, B, T };
 }
-export function drawPaper(ctx, m) {
-  const dark = m.c === 'dark';
-  ctx.fillStyle = (PAPERS[m.c] || PAPERS.white)[1]; ctx.fillRect(0, 0, m.w, m.h);
+export function drawPaper(ctx, m, night) {
+  const dark = night || m.c === 'dark';
+  ctx.fillStyle = night ? '#000' : (PAPERS[m.c] || PAPERS.white)[1]; ctx.fillRect(0, 0, m.w, m.h);
   if (m.b || !m.t || m.t === 'blank') return;
   const { L, D, B, T } = tplLines(m.t, m.w, m.h);
   const line = dark ? '#ffffff26' : '#5b6fd63d', strong = dark ? '#e8917f99' : '#b8483699';

@@ -49,7 +49,8 @@ export function image(id, cb) {
 export const imageReady = id => new Promise(ok => { const t = setTimeout(() => ok(null), 15000), im = image(id, () => { clearTimeout(t); ok(imgs.get(id)?.img); }); if (im) { clearTimeout(t); ok(im); } });
 
 // يرسم خلفية صفحة على كانفس بمقياس معيّن، أو جزءًا منها
-export async function renderBg(m, scale, rect, key = uid()) {
+export async function renderBg(m, scale, rect, key, tint) { const c = await rawBg(m, scale, rect, key); return c && tint ? K.nightBg(c, tint) : c; }
+async function rawBg(m, scale, rect, key = uid()) {
   const [x, y, w, h] = rect || [0, 0, m.w, m.h];
   if (m.n != null) {
     const b = await onDoc(m, 'render', [m.n, m.w, scale, [x, y, w, h], key]); if (!b || !b.close) return b;

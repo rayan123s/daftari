@@ -28,13 +28,13 @@ const conf = () => T[T.tool];
 // ——— فتح وإغلاق ———
 export async function open(it, close) {
   closeVid(); onClose = close; note = it; session++; undo = []; redo = []; sel = null; (T.tool === 'x' || T.tool === 'g') && (T.tool = 'f'); Tr.reset();
-  root.hidden = false; $('#library').hidden = true; $('#title').textContent = it.name;   it.o = Date.now(); S.saveItem(it, false);
+  root.hidden = false; $('#library').hidden = true; $('#title').textContent = it.name;   look(); it.o = Date.now(); S.saveItem(it, false);
   layout(true); drawTray(); strip(); measure(); goTo(it._lp || 0, true); btns();
 }
 export async function close() {
   if (!note) return;
   commitText(); closeVid(); Tr.reset(); A.closePlayer(); await A.stop(); const dead = deadMedia(); await flush(); if (dead.length) S.dropBlobs(dead).catch(console.warn); for (const p of pages) dropBg(p);
-  const done = onClose; note = null; pages = []; tiles.free(); root.hidden = true; $('#library').hidden = false; done?.();
+  const done = onClose; note = null; pages = []; tiles.free(); document.documentElement.dataset.theme = prefs.theme || 'light'; root.hidden = true; $('#library').hidden = false; done?.();
 }
 export const current = () => note;
 
@@ -89,17 +89,18 @@ const inView = (p, r) => p.y < r[3] && p.y + p.m.h > r[1];
 const pageR = p => [p.x, p.y, p.x + p.m.w, p.y + p.m.h], onPage = (p, b) => [b[0] + p.x - 2, b[1] + p.y - 2, b[2] + p.x + 2, b[3] + p.y + 2];
 function render(p) { if (!note) return; tiles.dirty(p?.m ? pageR(p) : null); if (!p?.m) rest(); }
 const worldT = (g, v = view) => g.setTransform(v.s * dpr, 0, 0, v.s * dpr, v.x * dpr, v.y * dpr);
-const isDark = p => p.m.c === 'dark' && !p.m.b;
+let night = prefs.night || '';                    // لون كلام الصفحة في وضع الظلام، وفاضي يعني عادي
+const isDark = p => night ? 2 : p.m.c === 'dark' && !p.m.b;
 function drawPage(g, p, c) {
   const m = p.m; g.save(); g.translate(p.x, p.y);
   g.beginPath(); g.rect(Math.max(0, c[0]), Math.max(0, c[1]), Math.min(m.w, c[2]) - Math.max(0, c[0]), Math.min(m.h, c[3]) - Math.max(0, c[1])); g.clip();
-  K.drawPaper(g, m);
+  K.drawPaper(g, m, night);
   if (p.bg) g.drawImage(p.bg, 0, 0, m.w, m.h);
   if (p.rg && p.rgs > p.bs) g.drawImage(p.rg, ...p.rgr);
-  const im = Tr.showing() && p.objs?.some(o => o.k === 'i'); if (!im) Tr.draw(g, p, c);
+  const im = Tr.showing() && p.objs?.some(o => o.k === 'i'); if (!im) Tr.draw(g, p, c, night);
   const d = isDark(p);
   if (p.objs) for (const o of p.objs) if (!hidden?.has(o.i) && K.hitBB(K.bbox(o), c)) { const f = A.ghost(o); if (f) { g.save(); g.globalAlpha = .14; } K.drawObj(g, o, d, id => IO.image(id, () => later(p))); if (f) g.restore(); }
-  if (im) Tr.draw(g, p, c);
+  if (im) Tr.draw(g, p, c, night);
   g.restore();
 }
 const lateP = new Set(); let laterT; const later = p => { lateP.add(p); laterT ||= setTimeout(() => { laterT = 0; for (const q of lateP) if (pages.includes(q)) render(q); lateP.clear(); }, 16); };
@@ -131,13 +132,13 @@ async function bgQueue() {
     for (;;) {
       if (ses !== session || !note) break; const p = bgNext();
       if (p) {
-        const t = bgT(p), me = bgBusy = { p, key: uid() }, c = await IO.renderBg(p.m, t, null, me.key).catch(e => { if (e?.name === 'RenderingCancelledException') return 0; console.warn(e); return null; });
-        if (ses !== session || !pages.includes(p)) { IO.free(c); continue; }
+        const t = bgT(p), nt = night, me = bgBusy = { p, key: uid() }, c = await IO.renderBg(p.m, t, null, me.key, nt).catch(e => { if (e?.name === 'RenderingCancelledException') return 0; console.warn(e); return null; });
+        if (ses !== session || nt !== night || !pages.includes(p)) { IO.free(c); continue; }
         if (c) { IO.free(p.bg); p.bg = c; p.bs = t; render(p); trim(); } else if (c === null) { p.miss = 1; setTimeout(() => (p.miss = 0), 20000); if (inView(p, vis(0, 0))) toast('تعذر عرض هذه الصفحة. لو الدفتر من جهاز ثاني، اتصل بالإنترنت لتنزيلها.'); }
         continue;
       }
-      const q = sharpNext(); if (!q) break; const [z, rc, want] = q, key = uid(); bgBusy = { p: z, key };
-      const c = await IO.renderBg(z.m, want, rc, key).catch(() => null); if (ses !== session || !pages.includes(z)) { IO.free(c); continue; }
+      const q = sharpNext(); if (!q) break; const [z, rc, want] = q, key = uid(), nt = night; bgBusy = { p: z, key };
+      const c = await IO.renderBg(z.m, want, rc, key, nt).catch(() => null); if (ses !== session || nt !== night || !pages.includes(z)) { IO.free(c); continue; }
       if (c) { IO.free(z.rg); z.rg = c; z.rgr = rc; z.rgs = want; tiles.dirty(onPage(z, [rc[0], rc[1], rc[0] + rc[2], rc[1] + rc[3]])); } else { z.rgr = rc; z.rgs = want; }
     }
   } finally { bgBusy = null; }
@@ -548,7 +549,7 @@ function thumbs() {
   const lazy = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { lazy.unobserve(e.target); e.target.make(); io.observe(e.target); } }), { root: box, rootMargin: '500px' }), one = io; one.stop = one.disconnect; one.disconnect = () => { lazy.disconnect(); one.stop(); };
   const only = $('#onlymarks').classList.contains('on');
   box.replaceChildren(...pages.map((p, i) => {
-    if (only && !p.m.m && !p.m.ti) return ''; const d = el('div', { class: 'th' + (i === note._lp ? ' on' : ''), style: `--ar:${p.m.w}/${p.m.h}` }); d.make = () => d.append(el('button', { class: 'thb', 'aria-label': 'صفحة ' + (i + 1), onclick() { goTo(i); if (innerWidth <= 860) panel(false); } }, el('img', { alt: '', style: `aspect-ratio:${p.m.w}/${p.m.h}`, src: keep.get(p.m.i) || 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==' })),
+    if (only && !p.m.m && !p.m.ti) return ''; const d = el('div', { class: 'th' + (i === note._lp ? ' on' : '') + (p.m.c === 'dark' && !p.m.b ? ' dk' : ''), style: `--ar:${p.m.w}/${p.m.h}` }); d.make = () => d.append(el('button', { class: 'thb', 'aria-label': 'صفحة ' + (i + 1), onclick() { goTo(i); if (innerWidth <= 860) panel(false); } }, el('img', { alt: '', style: `aspect-ratio:${p.m.w}/${p.m.h}`, src: keep.get(p.m.i) || 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==' })),
       el('div', { class: 'thf' }, el('span', {}, el('b', {}, i + 1), p.m.ti && el('em', { dir: 'auto' }, p.m.ti)), p.m.m && el('i', { class: 'mk', icon: 'mark' }), btn('more', 'خيارات الصفحة ' + (i + 1), e => pageMenu(e.currentTarget, i), 'ib sm')));
     d.dataset.i = p.m.i; d.dataset.n = i; lazy.observe(d); return d;
   }));
@@ -583,7 +584,7 @@ function setTool(t) { commitText(); if (t !== 'l') clearSel(); if (T.tool !== t)
 const anchorOf = k => ({ side: tray.offsetHeight > tray.offsetWidth ? (T.place === 'right' ? -1 : 1) : 0, getBoundingClientRect: () => (tray.querySelector(`[data-k=${k}]`) || tray).getBoundingClientRect(), contains: e => !!tray.querySelector(`[data-k=${k}]`)?.contains(e) });
 function drawTray() {
   const t = T.tool, pen = PENS[T.pen] && T.pen !== 'h' ? T.pen : 'f', at = tray.scrollTop;
-  const one = (k, ic, n, on, run, c) => { const b = el('button', { type: 'button', class: 'tl' + (on ? ' on' : ''), title: n, onclick: run }); b.innerHTML = icon(ic); b.dataset.k = k; b.append(el('small', {}, n), c ? el('u', { style: `--c:${c}` }) : ''); b.setAttribute('aria-label', n); if (on != null) b.setAttribute('aria-pressed', !!on); return b; };
+  const one = (k, ic, n, on, run, c) => { const b = el('button', { type: 'button', class: 'tl' + (on ? ' on' : ''), title: n, onclick: run }); b.innerHTML = icon(ic); b.dataset.k = k; b.append(el('small', {}, n), c ? el('u', { style: `--c:${K.showColor(c, night ? 2 : 0)}` }) : ''); b.setAttribute('aria-label', n); if (on != null) b.setAttribute('aria-pressed', !!on); return b; };
   const tool = (key, k, ic, n, c) => one(key, ic, n, t === k, () => T.tool === k ? RANGE[k] || k === 'm' ? options(key) : 0 : setTool(k), c);
   root.classList.toggle('dr', T.place === 'right');
   tray.replaceChildren(tool('pen', pen, PIC[pen], 'قلم', T[pen].c), tool('h', 'h', 'hl', 'هايلايت', T.h.c), tool('e', 'e', 'eraser', 'ممحاة'), tool('l', 'l', 'lasso', 'تحديد'), el('hr'), tool('g', 'g', 'translate', 'ترجم'),
@@ -654,6 +655,14 @@ async function find() {
   let t; i.oninput = () => { clearTimeout(t); t = setTimeout(go, 250); }; setTimeout(() => i.focus(), 50);
   dialog('بحث في الدفتر', el('div', { class: 'form' }, i, out), [{ label: 'إغلاق', value: null }]);
 }
+// ——— وضع الظلام: صفحة سوداء وكلام ملوّن ———
+const NIGHT = { '#ffe9a8': 'أصفر هادي', '#ffffff': 'أبيض', '#b9f3c4': 'أخضر', '#bfe3ff': 'سماوي', '#ffd0a6': 'برتقالي' };
+function look() { document.documentElement.dataset.theme = night ? 'dark' : prefs.theme || 'light'; root.classList.toggle('night', !!night); $('#nightbtn').classList.toggle('on', !!night); $('#nightbtn').setAttribute('aria-pressed', !!night); }
+function setNight(c) { night = c; pref('night', c); if (c) pref('nightc', c); look(); drawTray(); for (const p of pages) dropBg(p); if (editing) placeText(); render(); }
+$('#nightbtn').onclick = e => {
+  if (night) return setNight(''); setNight(NIGHT[prefs.nightc] ? prefs.nightc : '#ffe9a8');
+  const box = el('div', { class: 'opts' }), fill = () => box.replaceChildren(el('h3', {}, 'لون الكلام'), el('div', { class: 'sws' }, Object.entries(NIGHT).map(([c, n]) => el('button', { type: 'button', class: 'dotc' + (c === night ? ' on' : ''), style: `--c:${c}`, title: n, 'aria-label': n, onclick() { setNight(c); fill(); } })))); fill(); pop(e.currentTarget, box);
+};
 $('#findbtn').onclick = find; $('#mic').onclick = () => A.press(note);
 $('#orig').onclick = () => Tr.togglePage();
 let hadStrip = false;     // لوحة الترجمة تاخذ مكان شريط الصفحات حتى ما تصغر الصفحة

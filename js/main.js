@@ -4,7 +4,7 @@ import { init, openItem, receive, offer } from './library.js';
 import { start } from './sync.js';
 import { close } from './editor.js';
 import { recover } from './audio.js';
-for (const [id, ic] of Object.entries({ back: 'right', pagesbtn: 'grid', undo: 'undo', redo: 'redo', share: 'down', more: 'more', mic: 'mic', findbtn: 'search' })) $('#' + id).innerHTML = icon(ic);
+for (const [id, ic] of Object.entries({ back: 'right', pagesbtn: 'grid', undo: 'undo', redo: 'redo', share: 'down', more: 'more', mic: 'mic', findbtn: 'search', nightbtn: 'moon' })) $('#' + id).innerHTML = icon(ic);
 $('#addpage').innerHTML = icon('plus') + 'صفحة جديدة';
 await S.open(); init();
 if (!S.localOK && !window.claude?.use) toast('المتصفح يمنع الحفظ على الجهاز. أوقف التصفح الخاص ثم افتح التطبيق من جديد.');

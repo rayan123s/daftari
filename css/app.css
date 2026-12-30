@@ -179,3 +179,4 @@ h1,h2,h3,.brand b{font-family:"El Messiri","Readex Pro",sans-serif;line-height:1
 
 #offer{position:fixed;z-index:45;bottom:calc(20px + var(--sb));left:50%;transform:translateX(-50%);width:min(680px,calc(100vw - 32px));background:var(--card);border-radius:18px;box-shadow:var(--sh),0 0 0 1px var(--line);padding:10px 14px 14px}#offer .row{justify-content:space-between;flex-wrap:nowrap}#offer b{font-size:19px}
 #offer .moves{display:flex;gap:8px;overflow:auto hidden;scrollbar-width:none}#offer .moves button{margin:0!important;flex:none;background:var(--soft);min-height:52px;padding:0 18px;font-weight:600}
+.night .th:not(.dk) img{filter:invert(1) hue-rotate(180deg)}.night #stage{background:#0a0a0a}

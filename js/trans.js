@@ -10,7 +10,7 @@ import { el, btn, pop, toast, dialog, uid, clamp, $ } from './util.js';
 let H = null, auto = false, running = false, ses = 0, note2 = '';
 export const setHost = h => (H = h);
 export const showing = () => auto;
-export function reset() { auto = false; ses++; note2 = ''; $('#trp')?.remove(); $('#trbar').hidden = true; }
+export function reset() { auto = false; ses++; note2 = ''; $('#trp')?.remove(); $('#trbar').hidden = $('#orig').hidden = true; }
 
 // ——— بيانات الصفحة ———
 const VER = 2;
@@ -42,7 +42,7 @@ async function tones(p, bl) {
     if (W > 1) { const px = g.getImageData(x + w, y, W, h).data; scan: for (; fr < W; fr++) for (let q = 0; q < h; q++) if (!same(px, (q * W + fr) * 4)) break scan; }
     const y2 = Math.min(c.height - 2, Math.ceil(b.bb[3] * s)); if (D > 1 && y2 + D < c.height) { const px = g.getImageData(x, y2, w, D).data; scan2: for (; fd < D; fd++) for (let q = 0; q < w; q++) if (!same(px, (fd * w + q) * 4)) break scan2; }
     b.fr = Math.max(0, fr / s - 2); b.fd = Math.max(0, fd / s - 1);
-    b.bg = `rgb(${bg.slice(1).map(v => v > 246 ? 255 : v)})`; b.fg = fg && top > 200 ? `rgb(${fg.slice(1)})` : bg[1] + bg[2] + bg[3] > 380 ? '#1b1b1b' : '#fff';
+    b.bg = `rgb(${bg.slice(1).map(v => v > 246 ? 255 : v)})`; b.fg = fg && top > 200 ? `rgb(${fg.slice(1)})` : bg[1] + bg[2] + bg[3] > 380 ? '#1b1b1b' : '#ffffff';
   }
   c.width = 0;
 }
@@ -86,12 +86,12 @@ function arrange(p, a) {
   for (const g of Object.values(G)) { const v = g.map(q => q.fs).sort((x, y) => x - y), one = Math.max(v[v.length * .15 | 0], v[v.length >> 1] * .82); for (const q of g) q.fs = Math.min(q.fs, one); }
   return a.L = L.filter(q => q.fs).map(q => { const t = lines(q.b, q.r - q.l, q.fs), h0 = q.b.bb[3] - q.b.bb[1], free = Math.max(0, h0 - t.h), lead = t.L.length > 1 ? Math.min(free / t.L.length, q.fs * .32) : 0; q.b.h = Math.max(h0, t.h); return { ...q, ...t, lead, top: Math.min(free - lead * t.L.length, q.fs * .2) / 2 }; });
 }
-export function draw(g, p, c) {
+export function draw(g, p, c, night) {
   if (!auto || !p.ar) return; const src = p.m.b && p.bg, k = src ? src.width / p.m.w : 1, L = arrange(p, p.ar).filter(q => !c || (q.b.bb[1] - 4 < c[3] && q.b.bb[1] + q.b.h + 4 > c[1] && q.l - 4 < c[2] && q.r + 4 > c[0]));
   if (p.m.b && !src) return; g.save(); g.textBaseline = 'alphabetic'; g.direction = 'rtl'; g.textAlign = 'right';
-  for (const { b, l, r, h } of L) { g.fillStyle = b.bg; g.fillRect(l - 1.5, b.bb[1] - 1, b.bb[2] - l + 3, b.bb[3] - b.bb[1] + 2); if (h > b.bb[3] - b.bb[1]) g.fillRect(l, b.bb[1], r - l, h); }
+  for (const { b, l, r, h } of L) { g.fillStyle = night ? K.flip(b.bg, night) : b.bg; g.fillRect(l - 1.5, b.bb[1] - 1, b.bb[2] - l + 3, b.bb[3] - b.bb[1] + 2); if (h > b.bb[3] - b.bb[1]) g.fillRect(l, b.bb[1], r - l, h); }
   for (const { b, l, r, fs, L: rows, lead, top } of L) {
-    g.fillStyle = b.fg; g.font = face(b, fs); let y = b.bb[1] + top;
+    g.fillStyle = night ? K.flip(b.fg, night) : b.fg; g.font = face(b, fs); let y = b.bb[1] + top;
     for (const row of rows) {
       const base = y + lead / 2 + row.a; let x = b.mid ? (l + r + row.w) / 2 : r;
       for (const s of row.p) { if (s.q) { const q = s.q.bb; if (src) g.drawImage(src, q[0] * k, q[1] * k, (q[2] - q[0]) * k, (q[3] - q[1]) * k, x - s.w, base - s.a, s.w, s.a + s.d); else g.fillText('\u2066' + s.q.t + '\u2069', x, base); } else g.fillText(s.s, x, base); x -= s.w; }
