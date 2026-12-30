@@ -15,7 +15,7 @@ export function cover(cv = {}, name = '', cls = '') {
   if (name && cls) c.append(el('div', { class: 'lb', dir: 'auto' }, name)); return c;
 }
 const count = (n, one, two, few, many) => n === 1 ? one : n === 2 ? two : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
-const VERSION = 9;
+const VERSION = 10;
 let sec = prefs.sec || 'all', folder = null, q = '', deck = null;
 const DOC = new Set(['note', 'folder', 'file']);
 const lib = $('#library'), grid = $('#grid');
@@ -143,6 +143,14 @@ export async function newNote() {
 const create = () => sec === 'cards' ? Cards.newDeck(id => { deck = id; draw(); }) : sec === 'folders' && !folder ? newFolder() : newNote();
 async function newFolder() { const n = await ask('مجلد جديد', '', 'إنشاء'); if (n) { await S.saveItem(S.newItem('folder', n, folder, { c: Math.floor(Math.random() * COLORS.length) })); } }
 async function take(files) { const m = await IO.importFiles(files, folder); if (m.length === 1 && m[0].t === 'note') openItem(m[0]); else if (m.length) toast(`انضاف ${m.length} من الملفات`); }
+// Safari ما يعطي الموقع ملف PDF منسوخًا، فالاختصار ينسخه كنص Base64
+async function pasteFile() {
+  let t; try { t = await navigator.clipboard.readText(); } catch { return toast('ما قدرت أقرأ الملف. جرّب مرة ثانية واضغط «لصق» لما تطلع لك.'); }
+  let u; try { u = Uint8Array.from(atob(t), c => c.charCodeAt(0)); } catch { u = []; }
+  const k = [['pdf', 'application/pdf', '%PDF'], ['png', 'image/png', '\x89PNG'], ['jpg', 'image/jpeg', '\xff\xd8\xff']].find(k => [...k[2]].every((c, i) => u[i] === c.charCodeAt(0)));
+  if (!k) return toast('ما لقيت ملفًا منسوخًا. شارك الملف واختر «دفتري» أول، ثم ارجع هنا.');
+  const n = await ask('اسم الدفتر', 'ملف ' + fmtDate(Date.now()), 'إضافة'); if (n) take([new File([u], `${n}.${k[0]}`, { type: k[1] })]);
+}
 async function doImport() { const f = await IO.pick(''); if (f.length) take(f); }
 
 function status() {
@@ -166,7 +174,7 @@ async function storage() {
 }
 export function init() {
   $('#new').innerHTML = icon('plus'); $('#new').append(el('span', {}, 'دفتر جديد')); $('#import').innerHTML = icon('up') + '<span>استيراد</span>'; $('#sort').innerHTML = icon('sort'); $('#trashbtn').innerHTML = icon('trash'); $('#newfolder').innerHTML = icon('folderPlus'); $('#find i').innerHTML = icon('search');
-  $('#new').onclick = create; $('#newfolder').onclick = newFolder; $('#trashbtn').onclick = () => go('trash'); $('#import').onclick = doImport; $('#status').onclick = storage;
+  $('#new').onclick = create; $('#newfolder').onclick = newFolder; $('#trashbtn').onclick = () => go('trash'); $('#import').onclick = e => menu(e.currentTarget, [{ icon: 'folder', label: 'من الملفات', run: doImport }, { icon: 'paste', label: 'لصق من المشاركة', run: pasteFile }]); $('#status').onclick = storage;
   $('#q').oninput = e => { q = e.target.value.trim(); draw(); };
   $('#sort').onclick = e => menu(e.currentTarget, [['o', 'آخر استخدام'], ['created', 'تاريخ الإنشاء'], ['name', 'الاسم']].map(([k, n]) => ({ icon: k === 'name' ? 'text' : 'clock', label: n, on: (prefs.sort || 'o') === k, run() { pref('sort', k); draw(); } })));
   on('items', draw); on('sync', () => !lib.hidden && status()); on('full', () => toast('مساحة الجهاز امتلأت. احذف ملفات لا تحتاجها أو خذ نسخة احتياطية.'));
