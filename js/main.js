@@ -1,6 +1,6 @@
 import * as S from './store.js';
 import { icon, $, toast } from './util.js';
-import { init, openItem, receive } from './library.js';
+import { init, openItem, receive, offer } from './library.js';
 import { start } from './sync.js';
 import { close } from './editor.js';
 import { recover } from './audio.js';
@@ -10,9 +10,10 @@ await S.open(); init();
 if (!S.localOK && !window.claude?.use) toast('المتصفح يمنع الحفظ على الجهاز. أوقف التصفح الخاص ثم افتح التطبيق من جديد.');
 let last; try { last = S.items.get(sessionStorage.open); } catch {}
 // الاختصار يفتح التطبيق بـ #share فتطلع نافذة اختيار المجلد لوحدها
-const shared = () => { if (location.hash !== '#share') return false; history.replaceState(null, '', location.pathname); close().then(receive); return true; };
+const shared = () => { if (location.hash !== '#share') return false; history.replaceState(null, '', location.pathname); close().then(() => receive()); return true; };
 addEventListener('hashchange', shared); addEventListener('pageshow', shared);
-if (!shared() && last && last.t === 'note' && !last.tr) openItem(last);
+if (!shared()) { if (last && last.t === 'note' && !last.tr) openItem(last); offer(); }
+document.addEventListener('visibilitychange', () => document.hidden || shared() || offer());
 start().catch(console.warn); recover().catch(console.warn);
 if (!window.claude?.use) { 
   const sw = navigator.serviceWorker, had = sw?.controller;
