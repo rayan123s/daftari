@@ -76,8 +76,9 @@ function between(y0, y1) { const o = []; for (let i = pageIx(y0); i < pages.leng
 const tiles = new Tiles(scene, (g, r) => { for (const p of between(r[1], r[3])) drawPage(g, p, [r[0] - p.x, r[1] - p.y, r[2] - p.x, r[3] - p.y]); }, () => { const l = pages[pages.length - 1]; return l ? [-wide / 2, 0, wide / 2, l.y + l.m.h] : [0, 0, 1, 1]; });
 function moved() {
   bound(); if (!raf) raf = requestAnimationFrame(() => { raf = 0; place(); });
-  clearTimeout(settleT); settleT = setTimeout(rest, 120);
+  clearTimeout(settleT); settleT = setTimeout(calm, 120);
 }
+const calm = () => touches.size > 1 && g?.live ? (settleT = setTimeout(calm, 120)) : rest();      // الرسم الحاد بعد ما ترتفع الأصابع، حتى ما يقطع التقريب
 function settle(ms) { clearTimeout(settleT); place(); if (ms) settleT = setTimeout(rest, ms); else rest(); }
 function place() {
   if (!note) return; const r = vis(0, .7); for (const p of between(r[1], r[3])) need(p);
@@ -219,13 +220,28 @@ function feed(e) {
   }
   if (!took && cur === c0 && (ex !== c0.px || ey !== c0.py)) put(ex, ey, e);      // مهما صار، الخط يوصل لمكان القلم
 }
-const palm = e => prefs.pen && (pen || e.timeStamp - lastPen < 500 || Math.max(e.width || 0, e.height || 0) > 70);
+// راحة اليد تنعرف من توقيتها مع القلم فقط. مقاس اللمسة ما ينفع: إصبع عادي على الأيباد يوصل 70 وأكثر
+const held = new Map(); let penAt = 0, downs = 0;      // held: لمسات نزلت مع القلم أو بعده مباشرة
+const REST = 120;
+function adopt(e, x, y) {                               // إصبع نزل بعد القلم مباشرة وصار يتحرك: نمشي معه
+  const h = held.get(e.pointerId); if (!h || pen || h.palm || e.timeStamp - lastPen < REST || Math.hypot(x - h.x, y - h.y) < 12 || (T.finger && !touches.size)) return;
+  held.delete(e.pointerId); touches.set(e.pointerId, { x, y, x0: h.x, y0: h.y }); tapInfo = { t: h.t, n: touches.size, mv: true }; cancel(); gest(true);
+}
+function letGo() { if (cur) finish(true); pen = false; touches.clear(); held.clear(); g = null; tapInfo = null; }
+// أحيانًا يضيع حدث الرفع، فيظن التطبيق إن القلم أو الإصبع باقي على الشاشة. نطابق مع اللمسات الحقيقية
+function truth(e) {
+  const l = [...e.touches || []];
+  if (!l.length) { const n = downs; setTimeout(() => { if (n === downs && (!pen || performance.now() - penAt > 400) && (pen || touches.size || cur?.type === 'touch')) letGo(); }, 60); return; }
+  if (e.type !== 'touchstart' || !l[0].touchType) return; const n = l.filter(t => t.touchType !== 'stylus').length;
+  if (pen && n === l.length && e.timeStamp - penAt > 400) { if (cur?.type === 'pen') finish(true); pen = false; for (const h of held.values()) h.palm = false; }
+  if (touches.size > n) { for (const k of touches.keys()) if (touches.size > n) touches.delete(k); if (touches.size === 1) tapInfo = { t: e.timeStamp, n: 1, mv: false }; if (!cur) gest(); }
+}
 stage.addEventListener('pointerdown', e => {
   if (e.target.closest('button,textarea,.selbar,.vid')) return;
-  e.preventDefault(); cancelAnimationFrame(inert); inert = 0; const [x, y] = xy(e);
+  e.preventDefault(); downs++; cancelAnimationFrame(inert); inert = 0; const [x, y] = xy(e);
   if (editing) { commitText(); if (T.tool === 't' && e.pointerType !== 'touch') return; }
   if (e.pointerType === 'touch') {
-    if (pen || palm(e)) return;
+    if (pen || (prefs.pen && e.timeStamp - lastPen < REST)) { held.set(e.pointerId, { x, y, t: e.timeStamp, palm: pen }); return; }
     touches.set(e.pointerId, { x, y, x0: x, y0: y });
     if (touches.size === 1) tapInfo = { t: e.timeStamp, n: 1, mv: false }; else if (tapInfo) tapInfo.n = Math.max(tapInfo.n, touches.size);
     try { stage.setPointerCapture(e.pointerId); } catch {}
@@ -233,19 +249,19 @@ stage.addEventListener('pointerdown', e => {
     return;
   }
   if (e.pointerType === 'mouse' && (e.button === 1 || e.button === 2 || space)) { g = { mouse: e.pointerId, x, y, vx: 0, vy: 0, live: true }; stage.setPointerCapture(e.pointerId); return; }
-  if (e.pointerType === 'pen') { if (cur) { penLog.missed++; finish(true); } pen = true; touches.clear(); g = null; if (!prefs.pen) { pref('pen', 1); } }
+  if (e.pointerType === 'pen') { if (cur) { penLog.missed++; finish(true); } pen = true; penAt = e.timeStamp; touches.clear(); for (const h of held.values()) h.palm = true; g = null; if (!prefs.pen) { pref('pen', 1); } }
   try { stage.setPointerCapture(e.pointerId); } catch {}
   start(e, x, y);
 });
 stage.addEventListener('pointermove', e => {
-  const [x, y] = xy(e);
+  const [x, y] = xy(e); if (e.pointerType === 'pen') penAt = e.timeStamp;
   if (cur && e.pointerId === cur.id) {
     e.preventDefault(); cur.alt = e.shiftKey; feed(e); ov(); return;
   }
   // القلم على الشاشة وما وصلت بداية الضربة، فنبدأها من هنا بدل ما تضيع
-  if (e.pointerType === 'pen' && !cur && (e.buttons & 1) && e.pressure > 0 && KEEP.has(T.tool) && !sel && !editing) { penLog.missed++; pen = true; touches.clear(); g = null; try { stage.setPointerCapture(e.pointerId); } catch {} start(e, x, y); return; }
+  if (e.pointerType === 'pen' && !cur && (e.buttons & 1) && e.pressure > 0 && KEEP.has(T.tool) && !sel && !editing && e.timeStamp - lastPen > 40) { penLog.missed++; pen = true; touches.clear(); g = null; try { stage.setPointerCapture(e.pointerId); } catch {} start(e, x, y); return; }
   if (e.pointerType === 'touch') {
-    const t = touches.get(e.pointerId); if (!t) return; t.x = x; t.y = y;
+    const t = touches.get(e.pointerId); if (!t) return adopt(e, x, y); t.x = x; t.y = y;
     if (Math.hypot(x - t.x0, y - t.y0) > 9 && tapInfo) tapInfo.mv = true;
     if (g) pan(e.timeStamp); return;
   }
@@ -260,7 +276,7 @@ function finish(ok) { const c = cur; cur = null; clearTimeout(c.hold); ok || c.k
 function up(e, cancelled) {
   if (cur && e.pointerId === cur.id) { if (cancelled) penLog.cancelled++; finish(!cancelled); }
   if (e.pointerType === 'pen') { pen = false; lastPen = e.timeStamp; eraserDot = null; dot(); }
-  if (g?.mouse === e.pointerId) g = null;
+  if (g?.mouse === e.pointerId) g = null; held.delete(e.pointerId);
   if (touches.delete(e.pointerId)) {
     if (!touches.size) {
       const quick = tapInfo && !tapInfo.mv && !cancelled && e.timeStamp - tapInfo.t < 280;
@@ -272,6 +288,8 @@ function up(e, cancelled) {
   }
 }
 addEventListener('pointerup', e => up(e)); addEventListener('pointercancel', e => up(e, true));
+for (const t of ['touchstart', 'touchend', 'touchcancel']) addEventListener(t, truth, { passive: true });
+document.addEventListener('visibilitychange', () => document.hidden && letGo());
 // Safari: يمنع القائمة والتحديد و«الكتابة اليدوية» من سرقة ضربات القلم
 for (const t of ['touchstart', 'touchmove']) stage.addEventListener(t, e => { if (!e.target.closest('button,textarea,.selbar,.vid')) e.preventDefault(); }, { passive: false });
 for (const t of ['contextmenu', 'gesturestart', 'dblclick', 'selectstart']) stage.addEventListener(t, e => e.target.tagName !== 'TEXTAREA' && e.preventDefault());

@@ -40,6 +40,7 @@ export class Tiles {
   wake() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.pump(); }); }
   pump() {
     const l = this.cur; if (!l) return; const t0 = performance.now(), still = Math.abs(this.v.s / l.s - 1) < 1e-6, ahead = still && !this.busy ? this.vh * .7 : 0, back = still && !this.busy ? this.vh * .35 : 0;      // busy: القلم على الشاشة، نأجل كل شي ما ينشاف
+    if (this.old && t0 - (this.t || 0) < 90 && this.full(this.old)) return this.wake();      // الأصابع تتحرك والصورة القديمة تغطي الشاشة، فالرسم الحاد ينتظر
     const [a, b, c, d] = this.span(l, this.dir < 0 ? ahead : back, this.dir > 0 ? ahead : back), [, vb, , vd] = this.span(l, 0, 0), todo = [], mid = (b + d) / 2;
     for (let y = b; y <= d; y++) for (let x = a; x <= c; x++) { const t = l.t.get(x + ',' + y); if (!t || t.d) { const inn = y >= vb && y <= vd; todo.push([inn ? (t?.ok ? 1 : 0) : 2 + Math.abs(y - mid), x, y, t]); } }
     todo.sort((p, q) => p[0] - q[0]); let n = 0; const most = todo.length && todo[0][0] < 1 ? 3 : this.busy || performance.now() - (this.t || 0) < 90 ? 1 : 2;      // وقت الحركة مربع واحد في كل إطار
