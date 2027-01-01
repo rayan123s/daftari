@@ -27,16 +27,38 @@ export const points = o => { const c = C(o); return c.pts ||= decode(o.d); };
 export function mkStroke(k, c, w, pts, extra) { const o = { i: uid(), k, c, w, d: encode(pts), ...extra }; C(o).pts = decode(o.d); return o; }
 
 // شكل كل قلم: كم يتأثر العرض بالضغط، والعرض الأساسي، وهل الأطراف مدببة
-const OPT = { f: { thin: .62, f: 1 }, b: { thin: .12, f: .8 }, r: { thin: .85, f: 1.9, tip: 1 }, p: { thin: .35, f: .95 }, h: { thin: 0, f: 1 } };
+const OPT = { f: { thin: .1, f: .85 }, b: { thin: .12, f: .8 }, r: { thin: .85, f: 1.9, tip: 1 }, p: { thin: .35, f: .95 }, h: { thin: 0, f: 1 } };
 // Safari القديم يقرّب مكان القلم لأقرب بكسل، فيطلع الخط من بعيد مثل الدرج. هنا نرجّع أنعم مسار يمر قرب النقاط.
 // px: حجم البكسل بوحدة الصفحة. النعومة قوية بالأجزاء الهادية، وتخف لحالها وين ما ابتعد المسار عن القلم، فالحروف الصغيرة والزوايا تبقى.
-export function calm(pts, px) {
-  const n = pts.length / 3, X = [pts[0]], Y = [pts[1]], P = [pts[2]], W = [30]; let at = 0;
-  for (let i = 1; i < n; i++) {                        // نقاط بمسافات متساوية، والنقطة الحقيقية وزنها كامل
-    const a = pts[i * 3 - 3], b = pts[i * 3 - 2], dx = pts[i * 3] - a, dy = pts[i * 3 + 1] - b, l = Math.hypot(dx, dy); if (!l) continue; let t = px - at;
-    for (; t <= l; t += px) { const u = t / l; X.push(a + dx * u); Y.push(b + dy * u); P.push(pts[i * 3 - 1] + (pts[i * 3 + 2] - pts[i * 3 - 1]) * u); W.push(Math.min(t, l - t) < px * .75 ? 1 : .03); } at = l - (t - px);
+// يشتغل والقلم نازل: الجزء القديم من الخط يثبت، وآخره فقط ينحسب من جديد، فالخط الطويل بنفس سرعة القصير.
+export class Calm {
+  constructor(px) { Object.assign(this, { px, X: [], Y: [], P: [], W: [], f: 0, zx: [], zy: [], head: [], c: 0, l: 0, at: 0, last: null, next: null }); }
+  add(x, y, p) { if (!this.last) { this.last = [x, y, p]; this.push(x, y, p, 30); return; } if (this.next) this.walk(); this.next = [x, y, p]; while (this.X.length - this.f > 200) this.settle(); }
+  fix(x, y) { if (this.next) { this.next[0] = x; this.next[1] = y; } }
+  push(x, y, p, w) { this.X.push(x); this.Y.push(y); this.P.push(p); this.W.push(w); }
+  walk() {                                              // نقاط بمسافات متساوية، والنقطة الحقيقية وزنها كامل
+    const { px } = this, [a, b, q] = this.last, [c, d, e] = this.next, dx = c - a, dy = d - b, l = Math.hypot(dx, dy); let t = px - this.at;
+    for (; t <= l; t += px) { const u = t / l; this.push(a + dx * u, b + dy * u, q + (e - q) * u, Math.min(t, l - t) < px * .75 ? 1 : .03); } this.at = l - (t - px); this.last = this.next;
   }
-  X.push(pts[n * 3 - 3]); Y.push(pts[n * 3 - 2]); P.push(pts[n * 3 - 1]); W.push(30); const N = X.length; if (N < 5) return pts;
+  // الجزء الثابت يدخل بوزن عالي حتى يكمل الباقي منه بنفس الاتجاه
+  window(to) { const { f } = this, s = Math.max(0, f - 8), X = this.X.slice(s, to), Y = this.Y.slice(s, to), W = this.W.slice(s, to); for (let i = s; i < f; i++) { X[i - s] = this.zx[i]; Y[i - s] = this.zy[i]; W[i - s] = 30; } return [s, ...relax(X, Y, W, this.px, f - s)]; }
+  settle() { const to = Math.min(this.X.length, this.f + 200), [s, x, y] = this.window(to), e = this.f + 100; for (let i = this.f; i < e; i++) { this.zx[i] = x[i - s]; this.zy[i] = y[i - s]; } this.thin(this.zx, this.zy, 0, Math.max(1, this.f - 1), e - 1, this, this.head); this.f = e; }
+  // نحفظ النقاط اللي لها لزوم فقط
+  thin(x, y, s, i, e, st, o) {
+    const { px } = this; if (!o.length && i === 1 && st === this) o.push(this.X[0], this.Y[0], this.P[0]);
+    for (; i < e; i++) { const j = i - s, a = x[j] - x[j - 1], b = y[j] - y[j - 1]; st.l += Math.hypot(a, b); st.c += Math.abs(turn(a, b, x[j + 1] - x[j], y[j + 1] - y[j])); if (st.l >= px * 4 || (st.c > .12 && st.l > px * .8)) { o.push(x[j], y[j], this.P[i]); st.l = st.c = 0; } }
+  }
+  // آخر الخط بعد الجزء الثابت
+  tail() {
+    const keep = [this.X.length, this.at, this.last], o = [], st = { l: this.l, c: this.c }; if (this.next) { this.walk(); this.push(...this.last, 30); }
+    const N = this.X.length; if (N > 1) { const [s, x, y] = this.window(N); if (!this.f) o.push(x[0], y[0], this.P[0]); this.thin(x, y, s, Math.max(1, this.f - 1), N - 1, st, o); o.push(x[N - 1 - s], y[N - 1 - s], this.P[N - 1]); } else o.push(this.X[0], this.Y[0], this.P[0]);
+    if (this.next) { const n = this.last; for (const k of 'XYPW') this[k].length = keep[0]; this.at = keep[1]; this.last = keep[2]; this.next = n; } return o;
+  }
+  all() { const t = this.tail(); return this.head.concat(t); }
+}
+export function calm(pts, px) { const c = new Calm(px); for (let i = 0; i < pts.length; i += 3) c.add(pts[i], pts[i + 1], pts[i + 2]); return c.all(); }
+function relax(X, Y, W, px, from) {
+  const N = X.length; if (N < 5) return [X, Y];
   const L = new Float64Array(N).fill(4000), D = new Float64Array(N), E = new Float64Array(N), F = new Float64Array(N); let x = X, y = Y;
   const solve = V => {                                  // معادلة خماسية الأقطار، تنحل بمرور واحد
     const z = new Float64Array(N);
@@ -50,15 +72,13 @@ export function calm(pts, px) {
   };
   for (let k = 0; k < 12; k++) {                       // فرق نقطة وحدة غالبًا تقريب، وفرق مستمر على عدة نقاط يعني المسار ابتعد فعلًا
     x = solve(X); y = solve(Y); let bad = false; const M = new Uint8Array(N);
-    for (let i = 1; i < N - 1; i++) {
+    for (let i = Math.max(1, from); i < N - 1; i++) {
       let a = 0, b = 0, c = 0; for (let j = Math.max(0, i - 2); j <= i + 2 && j < N; j++) if (W[j] >= 1) { a += x[j] - X[j]; b += y[j] - Y[j]; c++; }
       if (c && (Math.hypot(a, b) / c > px * .6 || (W[i] >= 1 && Math.hypot(x[i] - X[i], y[i] - Y[i]) > px))) { bad = true; for (let j = Math.max(0, i - 7); j <= Math.min(N - 1, i + 7); j++) M[j] = 1; }
     }
     if (!bad) break; for (let i = 0; i < N; i++) if (M[i]) L[i] *= .35;
   }
-  const o = [x[0], y[0], P[0]]; let c = 0, l = 0;         // نحفظ النقاط اللي لها لزوم فقط
-  for (let i = 1; i < N - 1; i++) { const a = x[i] - x[i - 1], b = y[i] - y[i - 1]; l += Math.hypot(a, b); c += Math.abs(turn(a, b, x[i + 1] - x[i], y[i + 1] - y[i])); if (l >= px * 4 || (c > .12 && l > px * .8)) { o.push(x[i], y[i], P[i]); l = c = 0; } }
-  o.push(x[N - 1], y[N - 1], P[N - 1]); return o;
+  return [x, y];
 }
 // الكتابة القديمة محفوظة مثل ما هي، فنعرف حجم البكسل من فروق النقاط. صفر يعني مو مقرّبة
 function grid(pts) {
@@ -153,6 +173,7 @@ export const joinBB = l => l.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[
 
 // ——— النص ———
 const mctx = document.createElement('canvas').getContext('2d');
+export const textWidth = (v, fs) => { mctx.font = `${fs}px ${FONT}`; return Math.max(...v.split('\n').map(l => mctx.measureText(l).width)); };
 export const isRtl = s => /^[^A-Za-z\u0590-\u08ff]*[\u0590-\u08ff]/.test(s);
 export function textLayout(o) {
   const c = C(o); if (c.tl) return c.tl;
