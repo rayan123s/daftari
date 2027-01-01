@@ -181,7 +181,7 @@ function overlay() {
     if (laser.length) requestAnimationFrame(overlay);
   }
 }
-let ovRaf = 0, ovT = 0; const ov = () => { if (!ovRaf) { ovT = performance.now(); ovRaf = requestAnimationFrame(() => { ovRaf = 0; overlay(); if (cur?.type === 'pen') penLog.frame = Math.max(penLog.frame, Math.round(performance.now() - ovT)); }); } };
+let ovRaf = 0, ovT = 0; const ov = () => { if (!ovRaf) { ovT = performance.now(); ovRaf = requestAnimationFrame(() => { ovRaf = 0; overlay(); if (cur?.seenAt) { const w = penLog.wait; w.push(performance.now() - cur.seenAt); if (w.length > 300) w.shift(); cur.seenAt = null; } if (cur?.type === 'pen') penLog.frame = Math.max(penLog.frame, Math.round(performance.now() - ovT)); }); } };
 
 // ——— الحفظ والتراجع ———
 const pend = new Map();
@@ -208,13 +208,14 @@ const world = (x, y) => [(x - view.x) / view.s, (y - view.y) / view.s];
 const pageAt = (wx, wy) => pages.find(p => wy >= p.y - GAP / 2 && wy < p.y + p.m.h + GAP / 2 && wx > p.x - 30 && wx < p.x + p.m.w + 30);
 
 // سجل بسيط لحالة القلم، يطلع في الإعدادات لو احتجنا نعرف وين الخلل
-export const penLog = { strokes: 0, cancelled: 0, joined: 0, missed: 0, repeated: 0, gap: 0, frame: 0 };
+export const penLog = { strokes: 0, cancelled: 0, joined: 0, missed: 0, repeated: 0, gap: 0, frame: 0, moves: 0, points: 0, part: 0, wait: [] };
 const KEEP = new Set(['f', 'b', 'r', 'p', 'h', 'e']);
 // Safari يكرر نقاط القلم أحيانًا أو يرسلها متأخرة، فناخذ الجديد فقط
 let still = 0;
 function feed(e) {
-  if (cur.mv) { const [x, y] = xy(e), m = cur.mv, l = m.at(-1); if (!l || e.timeStamp > l[0]) m.push([e.timeStamp, x, y]); if (m.length > 24) m.shift(); clearTimeout(still); still = setTimeout(() => { if (cur?.mv) { cur.mv.length = 0; ov(); } }, 50); }      // وقف القلم: يرجع الحبر لمكانه بالضبط
-  const l = e.getCoalescedEvents?.() || [], c0 = cur, [ex, ey] = xy(e), seen = c0.seen ||= []; let took = false;
+  if (cur.ld) { cur.ld.add(e.timeStamp, ...xy(e)); clearTimeout(still); still = setTimeout(() => { if (cur?.ld) { cur.ld.stop(); ov(); } }, 50); }      // وقف القلم: يرجع الحبر لمكانه بالضبط
+  const l = e.getCoalescedEvents?.() || [], c0 = cur, pg = penLog; if (e.pointerType === 'pen') { pg.moves++; pg.points += Math.max(1, l.length); if (e.clientX % 1 || e.clientY % 1) pg.part++; c0.seenAt ??= e.timeStamp; }
+  const [ex, ey] = xy(e), seen = c0.seen ||= []; let took = false;
   if (e.pointerType === 'pen') { const d = e.timeStamp - (c0.at || e.timeStamp); if (d > penLog.gap && d < 500 && Math.hypot(ex - c0.px, ey - c0.py) > 25) penLog.gap = Math.round(d); c0.at = e.timeStamp; }
   const put = (a, b, c) => { c0.px = a; c0.py = b; seen.push(a, b); if (seen.length > 64) seen.splice(0, 2); took = true; cur.move(...local(a, b), c.pressure, c); };
   for (const c of l) {
@@ -354,13 +355,13 @@ function ink(ctx, k, x, y, pr) {
   // انقطاع قصير جدًا في نفس المكان: نكمّل نفس الخط
   if (ctx.type === 'pen' && lastInk && lastInk.p === p && lastInk.k === k && p.objs.at(-1) === lastInk.o && performance.now() - lastInk.t < 60 && Math.hypot(lastInk.x - x, lastInk.y - y) * view.s < 8) { old = lastInk; pts = [...old.pts, x, y, pr || .1]; penLog.joined++; }
   live.classList.toggle('hl', k === 'h' && !dark);
-  const C = new K.Calm(1 / view.s); for (let i = 0; i < pts.length; i += 3) C.add(pts[i], pts[i + 1], pts[i + 2]);
+  const C = new K.Calm(1 / view.s, 24); for (let i = 0; i < pts.length; i += 3) C.add(pts[i], pts[i + 1], pts[i + 2]);
   const bits = []; let from = 0, box = null;            // قطع الخط الثابتة، وآخر مستطيل انرسم
   const bbOf = q => { let a = 1e9, b = 1e9, d = -1e9, e = -1e9; for (let i = 0; i < q.length; i += 3) { a = Math.min(a, q[i]); b = Math.min(b, q[i + 1]); d = Math.max(d, q[i]); e = Math.max(e, q[i + 1]); } const m = w + 2 / view.s; return [a - m, b - m, d + m, e + m]; };
   const arm = () => { clearTimeout(cur.hold); if (T.hold) cur.hold = setTimeout(() => { if (!cur) return; const r = K.recognise(pts, 60 / view.s); if (r) { const b = K.joinBB(r.pts.flatMap((v, i) => i % 3 ? [] : [[v, r.pts[i + 1], v, r.pts[i + 1]]])); snap = { ...r, from: r.pts, cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2, ex: hx, ey: hy }; navigator.vibrate?.(8); ov(); } }, 560); };
   // رأس الحبر المتوقع
-  const lead = () => { if (ctx.type !== 'pen' || snap || cur?.mv == null) return []; const o = [], z = pts.at(-1); for (const [a, b] of K.ahead(cur.mv, 24)) { const q = local(a, b); o.push(q[0], q[1], z); } return o; };
-  cur = { ...ctx, mv: [],
+  const lead = () => ctx.type !== 'pen' || snap || !cur?.ld ? [] : cur.ld.tip(30, 80).map(q => local(...q));
+  cur = { ...ctx, ld: new K.Lead(),
     move(nx, ny, q) {
       if (snap) {                              // والقلم ثابت: الخط يلحق القلم، والشكل يكبر ويصغر معه
         if (snap.kind === 'line') { const [ax, ay] = snap.pts, L = Math.hypot(nx - ax, ny - ay); snap.pts = K.shapePts('line', ax, ay, Math.abs(nx - ax) < L * .03 ? ax : nx, Math.abs(ny - ay) < L * .03 ? ay : ny); }
@@ -376,15 +377,15 @@ function ink(ctx, k, x, y, pr) {
     fix(nx, ny) { const n = pts.length; if (!snap && n > 3 && !(k === 'h' && (st || cur.alt)) && Math.hypot(nx - pts[n - 3], ny - pts[n - 2]) * view.s < 1.2) { pts[n - 3] = nx; pts[n - 2] = ny; C.fix(nx, ny); } },
     // القلم العادي: نمسح ونرسم آخر الخط فقط، والباقي يبقى على الشاشة
     step() {
-      if (snap || (k !== 'f' && k !== 'b')) return false; const t = C.tail(), H = C.head;
+      if (snap || (k !== 'f' && k !== 'b')) return false; const t = C.tail(lead()), H = C.head;
       while (H.length - from > 150) { const q = H.slice(Math.max(0, from - 24), from + 123); bits.push([K.inkPath(k, w, q, sim), bbOf(q)]); from += 120; }
-      const q = H.slice(Math.max(0, from - 24)).concat(t, lead()), bb = bbOf(q), r = box ? K.joinBB([box, bb]) : bb, o = { k, c, w, live: 1 }; box = bb;
+      const q = H.slice(Math.max(0, from - 24)).concat(t), bb = bbOf(q), r = box ? K.joinBB([box, bb]) : bb, o = { k, c, w, live: 1 }; box = bb;
       lg.save(); worldT(lg); lg.translate(p.x, p.y); lg.beginPath(); lg.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]); lg.clip(); lg.clearRect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
       for (const [path, b] of bits) if (K.hitBB(b, r)) K.drawObj(lg, o, dark, null, path); K.drawObj(lg, o, dark, null, K.inkPath(k, w, q, sim)); lg.restore(); return true;
     },
     draw(g) {
       if (snap) { K.drawObj(g, { k: k === 'h' ? 'h' : 'l', c, w: k === 'h' ? w : w * .9, g: 1, live: 1 }, dark, null, (K.linePath(snap.pts, snap.z))); return; }
-      K.drawObj(g, { k, c, w, live: 1 }, dark, null, K.inkPath(k, w, k === 'h' && pts.length === 6 ? pts : C.all().concat(lead()), sim));
+      K.drawObj(g, { k, c, w, live: 1 }, dark, null, K.inkPath(k, w, k === 'h' && pts.length === 6 ? pts : C.all(lead()), sim));
     },
     end() {
       const o = snap ? K.mkStroke(k === 'h' ? 'h' : 'l', c, k === 'h' ? w : w * .9, snap.pts, { ...(snap.z && { z: 1 }), ...(k === 'h' && { g: 1 }) }) : K.mkStroke(k, c, w, k === 'h' && pts.length === 6 ? pts : C.all(), sim ? { s: 1 } : {});

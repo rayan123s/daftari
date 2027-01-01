@@ -32,7 +32,7 @@ const OPT = { f: { thin: .1, f: .85 }, b: { thin: .12, f: .8 }, r: { thin: .85, 
 // px: حجم البكسل بوحدة الصفحة. النعومة قوية بالأجزاء الهادية، وتخف لحالها وين ما ابتعد المسار عن القلم، فالحروف الصغيرة والزوايا تبقى.
 // يشتغل والقلم نازل: الجزء القديم من الخط يثبت، وآخره فقط ينحسب من جديد، فالخط الطويل بنفس سرعة القصير.
 export class Calm {
-  constructor(px) { Object.assign(this, { px, X: [], Y: [], P: [], W: [], f: 0, zx: [], zy: [], head: [], c: 0, l: 0, at: 0, last: null, next: null }); }
+  constructor(px, look = 100) { Object.assign(this, { px, look, X: [], Y: [], P: [], W: [], f: 0, zx: [], zy: [], head: [], c: 0, l: 0, at: 0, last: null, next: null }); }
   add(x, y, p) { if (!this.last) { this.last = [x, y, p]; this.push(x, y, p, 30); return; } if (this.next) this.walk(); this.next = [x, y, p]; while (this.X.length - this.f > 200) this.settle(); }
   fix(x, y) { if (this.next) { this.next[0] = x; this.next[1] = y; } }
   push(x, y, p, w) { this.X.push(x); this.Y.push(y); this.P.push(p); this.W.push(w); }
@@ -48,13 +48,20 @@ export class Calm {
     const { px } = this; if (!o.length && i === 1 && st === this) o.push(this.X[0], this.Y[0], this.P[0]);
     for (; i < e; i++) { const j = i - s, a = x[j] - x[j - 1], b = y[j] - y[j - 1]; st.l += Math.hypot(a, b); st.c += Math.abs(turn(a, b, x[j + 1] - x[j], y[j + 1] - y[j])); if (st.l >= px * 4 || (st.c > .12 && st.l > px * .8)) { o.push(x[j], y[j], this.P[i]); st.l = st.c = 0; } }
   }
-  // آخر الخط بعد الجزء الثابت
-  tail() {
-    const keep = [this.X.length, this.at, this.last], o = [], st = { l: this.l, c: this.c }; if (this.next) { this.walk(); this.push(...this.last, 30); }
-    const N = this.X.length; if (N > 1) { const [s, x, y] = this.window(N); if (!this.f) o.push(x[0], y[0], this.P[0]); this.thin(x, y, s, Math.max(1, this.f - 1), N - 1, st, o); o.push(x[N - 1 - s], y[N - 1 - s], this.P[N - 1]); } else o.push(this.X[0], this.Y[0], this.P[0]);
-    if (this.next) { const n = this.last; for (const k of 'XYPW') this[k].length = keep[0]; this.at = keep[1]; this.last = keep[2]; this.next = n; } return o;
+  // آخر الخط بعد الجزء الثابت. more: نقاط متوقعة قدّام القلم، تعطي الانحناء اتجاهه الصحيح من أول مرة.
+  // وكل اللي وراء القلم بـ look بكسل يثبت هنا وما يتحرك بعدها، مثل الحبر على الورق.
+  tail(more = []) {
+    const keep = [this.X.length, this.at, this.last], o = []; if (this.next) this.walk(); const N0 = this.X.length, n = this.last;
+    this.push(...n, more.length ? 3 : 30); for (const [x, y] of more) { this.next = [x, y, n[2]]; this.walk(); } for (let i = N0 + 1; i < this.X.length; i++) this.W[i] = .05;
+    const N = this.X.length, e = this.look < 100 ? Math.min(keep[0], N0 - this.look) : 0; let st = { l: this.l, c: this.c };
+    if (N > 1) {
+      const [s, x, y] = this.window(N);
+      if (e > this.f) { for (let i = this.f; i < e; i++) { this.zx[i] = x[i - s]; this.zy[i] = y[i - s]; } this.thin(x, y, s, Math.max(1, this.f - 1), e - 1, this, this.head); this.f = e; st = { l: this.l, c: this.c }; }
+      if (!this.f) o.push(x[0], y[0], this.P[0]); this.thin(x, y, s, Math.max(1, this.f - 1), N - 1, st, o); o.push(x[N - 1 - s], y[N - 1 - s], this.P[N - 1]);
+    } else o.push(this.X[0], this.Y[0], this.P[0]);
+    for (const k of 'XYPW') this[k].length = keep[0]; this.at = keep[1]; this.last = keep[2]; this.next = keep[3] || (n !== keep[2] ? n : null); return o;
   }
-  all() { const t = this.tail(); return this.head.concat(t); }
+  all(more) { const t = this.tail(more); return this.head.concat(t); }
 }
 export function calm(pts, px) { const c = new Calm(px); for (let i = 0; i < pts.length; i += 3) c.add(pts[i], pts[i + 1], pts[i + 2]); return c.all(); }
 function relax(X, Y, W, px, from) {
@@ -89,6 +96,17 @@ export function ahead(m, H) {
   const turn = Math.atan2(q[0] * p[1] - q[1] * p[0], q[0] * p[0] + q[1] * p[1]), gap = (m[n - 1][0] - m[b][0]) / 2 || 1, w = Math.max(-.03, Math.min(.03, turn / gap));
   const sure = Math.max(0, 1 - Math.abs(turn) / 1.6) * Math.min(1, (s1 - .06) / .15), slow = Math.min(1, s1 / s0), T = H * sure, o = [];
   let th = Math.atan2(p[1], p[0]) + w * gap * .5, x = e[1], y = e[2], sp = s1 * (.4 + .6 * slow), K = 5; for (let i = 0; i < K; i++) { th += w * T / K; x += Math.cos(th) * sp * T / K; y += Math.sin(th) * sp * T / K; o.push([x, y]); } return o;
+}
+// يراقب توقعه: يقارنه بمكان القلم الفعلي في الحركة اللي بعدها. إذا أصاب يمتد قدّام، وإذا غلط (مثل الحروف) يختفي، فما يتلوّى رأس الخط.
+export class Lead {
+  constructor() { this.m = []; this.trust = .2; this.was = null; }
+  add(t, x, y) {
+    const { m, was } = this, l = m.at(-1); if (l && t <= l[0]) { l[1] = x; l[2] = y; return; }
+    if (l && was) { const k = Math.min(1.6, (t - l[0]) / 16), d = Math.hypot(x - l[1], y - l[2]), e = Math.hypot(l[1] + (was[0] - l[1]) * k - x, l[2] + (was[1] - l[2]) * k - y), ok = Math.max(0, 1 - 3.2 * e / Math.max(5, d)); this.trust += (ok - this.trust) * (ok < this.trust ? .7 : .25); }
+    m.push([t, x, y]); if (m.length > 24) m.shift(); this.was = ahead(m, 16).at(-1) || null;
+  }
+  stop() { this.m.length = 0; this.was = null; }
+  tip(H = 22, most = 60) { const q = this.trust < .15 ? [] : ahead(this.m, H * this.trust); if (!q.length) return q; const [, a, b] = this.m.at(-1), d = Math.hypot(q.at(-1)[0] - a, q.at(-1)[1] - b), k = Math.min(1, most / d); return q.map(([x, y]) => [a + (x - a) * k, b + (y - b) * k]); }
 }
 // الكتابة القديمة محفوظة مثل ما هي، فنعرف حجم البكسل من فروق النقاط. صفر يعني مو مقرّبة
 function grid(pts) {

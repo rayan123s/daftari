@@ -15,7 +15,7 @@ export function cover(cv = {}, name = '', cls = '') {
   if (name && cls) c.append(el('div', { class: 'lb', dir: 'auto' }, name)); return c;
 }
 const count = (n, one, two, few, many) => n === 1 ? one : n === 2 ? two : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
-const VERSION = 21;
+const VERSION = 22;
 let sec = prefs.sec || 'all', folder = null, q = '', deck = null;
 const DOC = new Set(['note', 'folder', 'file']);
 const lib = $('#library'), grid = $('#grid');
@@ -198,7 +198,7 @@ function status() {
 }
 // أرقام من آخر كتابة، تساعد نعرف سبب التقطيع
 function penCheck() {
-  const p = penLog, L = [['ضربات', p.strokes], ['قطعها الآيباد', p.cancelled], ['ضاعت بدايتها أو نهايتها', p.missed], ['انوصلت بعد انقطاع', p.joined], ['نقاط مكررة انحذفت', p.repeated], ['أطول انقطاع إشارة', p.gap + ' جزء من الألف'], ['أبطأ رسمة', p.frame + ' جزء من الألف']];
+  const p = penLog, w = [...p.wait].sort((a, b) => a - b), ms = k => w.length ? Math.round(w[w.length * k | 0]) : 0, L = [['إصدار Safari', navigator.userAgent.match(/Version\/([\d.]+)/)?.[1] || 'غير معروف'], ['من القلم إلى الرسم', `${ms(.5)} إلى ${ms(.9)} جزء من الألف`], ['نقاط في كل حركة', (p.points / (p.moves || 1)).toFixed(1)], ['مواقع دقيقة', Math.round(100 * p.part / (p.moves || 1)) + '%'], ['ضربات', p.strokes], ['قطعها الآيباد', p.cancelled], ['ضاعت بدايتها أو نهايتها', p.missed], ['انوصلت بعد انقطاع', p.joined], ['نقاط مكررة انحذفت', p.repeated], ['أطول انقطاع إشارة', p.gap + ' جزء من الألف'], ['أبطأ رسمة', p.frame + ' جزء من الألف']];
   dialog('فحص القلم', p.strokes ? el('ul', { class: 'clist chk' }, L.map(([a, b]) => el('li', {}, el('span', {}, a), el('b', {}, b)))) : el('p', {}, 'افتح دفتر واكتب فيه شوي، ثم ارجع هنا.'), [{ label: 'تم', main: true, value: 1 }]);
 }
 // يمسح ملفات التطبيق المخزنة فقط ويجيب الأحدث. الدفاتر في مكان ثاني وما تتأثر.
