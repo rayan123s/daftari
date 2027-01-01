@@ -292,6 +292,7 @@ for (const t of ['touchstart', 'touchend', 'touchcancel']) addEventListener(t, t
 document.addEventListener('visibilitychange', () => document.hidden && letGo());
 // Safari: يمنع القائمة والتحديد و«الكتابة اليدوية» من سرقة ضربات القلم
 for (const t of ['touchstart', 'touchmove']) stage.addEventListener(t, e => { if (!e.target.closest('button,textarea,.selbar,.vid')) e.preventDefault(); }, { passive: false });
+stage.addEventListener('touchmove', e => { if (cur?.fix && cur.type === 'pen') for (const t of e.changedTouches) if (t.touchType === 'stylus') cur.fix(...local(t.clientX - left, t.clientY - topY)); }, { passive: true });
 for (const t of ['contextmenu', 'gesturestart', 'dblclick', 'selectstart']) stage.addEventListener(t, e => e.target.tagName !== 'TEXTAREA' && e.preventDefault());
 
 // Safari يزيح المنطقة لوحده عند التركيز على زر أو مربع نص، فنرجعها فورًا
@@ -355,12 +356,14 @@ function ink(ctx, k, x, y, pr) {
       else pts.push(nx, ny, sim ? .5 : q || pts[n - 1]);      // ضغط صفر يعني القراءة ما وصلت
       if (Math.hypot(nx - hx, ny - hy) > 3.2 / view.s) { hx = nx; hy = ny; arm(); }
     },
+    // أحداث اللمس تعطي مكان القلم بالكسور حتى لو حدث المؤشر مقرّب
+    fix(nx, ny) { const n = pts.length; if (!snap && n > 3 && !(k === 'h' && (st || cur.alt)) && Math.hypot(nx - pts[n - 3], ny - pts[n - 2]) * view.s < 1.2) { pts[n - 3] = nx; pts[n - 2] = ny; } },
     draw(g) {
       if (snap) { K.drawObj(g, { k: k === 'h' ? 'h' : 'l', c, w: k === 'h' ? w : w * .9, g: 1, live: 1 }, dark, null, (K.linePath(snap.pts, snap.z))); return; }
-      K.drawObj(g, { k, c, w, live: 1 }, dark, null, K.inkPath(k, w, pts, sim));
+      K.drawObj(g, { k, c, w, live: 1 }, dark, null, K.inkPath(k, w, K.calm(pts, 1 / view.s), sim));
     },
     end() {
-      const o = snap ? K.mkStroke(k === 'h' ? 'h' : 'l', c, k === 'h' ? w : w * .9, snap.pts, { ...(snap.z && { z: 1 }), ...(k === 'h' && { g: 1 }) }) : K.mkStroke(k, c, w, pts, sim ? { s: 1 } : {});
+      const o = snap ? K.mkStroke(k === 'h' ? 'h' : 'l', c, k === 'h' ? w : w * .9, snap.pts, { ...(snap.z && { z: 1 }), ...(k === 'h' && { g: 1 }) }) : K.mkStroke(k, c, w, K.calm(pts, 1 / view.s), sim ? { s: 1 } : {});
       if (old) { p.objs = p.objs.filter(q => q !== old.o); undo.pop(); redraw(p, K.bbox(old.o)); }
       add(p, o); lastInk = snap || k === 'h' ? null : { p, k, o, pts, x: pts.at(-3), y: pts.at(-2), t: performance.now() };
       if (snap && k !== 'h') { select(p, [o], true); }

@@ -28,6 +28,46 @@ export function mkStroke(k, c, w, pts, extra) { const o = { i: uid(), k, c, w, d
 
 // شكل كل قلم: كم يتأثر العرض بالضغط، والعرض الأساسي، وهل الأطراف مدببة
 const OPT = { f: { thin: .62, f: 1 }, b: { thin: .12, f: .8 }, r: { thin: .85, f: 1.9, tip: 1 }, p: { thin: .35, f: .95 }, h: { thin: 0, f: 1 } };
+// Safari القديم يقرّب مكان القلم لأقرب بكسل، فيطلع الخط من بعيد مثل الدرج. هنا نرجّع أنعم مسار يمر قرب النقاط.
+// px: حجم البكسل بوحدة الصفحة. النعومة قوية بالأجزاء الهادية، وتخف لحالها وين ما ابتعد المسار عن القلم، فالحروف الصغيرة والزوايا تبقى.
+export function calm(pts, px) {
+  const n = pts.length / 3, X = [pts[0]], Y = [pts[1]], P = [pts[2]], W = [30]; let at = 0;
+  for (let i = 1; i < n; i++) {                        // نقاط بمسافات متساوية، والنقطة الحقيقية وزنها كامل
+    const a = pts[i * 3 - 3], b = pts[i * 3 - 2], dx = pts[i * 3] - a, dy = pts[i * 3 + 1] - b, l = Math.hypot(dx, dy); if (!l) continue; let t = px - at;
+    for (; t <= l; t += px) { const u = t / l; X.push(a + dx * u); Y.push(b + dy * u); P.push(pts[i * 3 - 1] + (pts[i * 3 + 2] - pts[i * 3 - 1]) * u); W.push(Math.min(t, l - t) < px * .75 ? 1 : .03); } at = l - (t - px);
+  }
+  X.push(pts[n * 3 - 3]); Y.push(pts[n * 3 - 2]); P.push(pts[n * 3 - 1]); W.push(30); const N = X.length; if (N < 5) return pts;
+  const L = new Float64Array(N).fill(4000), D = new Float64Array(N), E = new Float64Array(N), F = new Float64Array(N); let x = X, y = Y;
+  const solve = V => {                                  // معادلة خماسية الأقطار، تنحل بمرور واحد
+    const z = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      const g = i > 1 ? L[i - 1] : 0, h = i && i < N - 1 ? L[i] : 0, k = i < N - 2 ? L[i + 1] : 0;
+      let d = W[i] + g + 4 * h + k, e = -2 * (h + k), q = W[i] * V[i]; const f = k;
+      if (i) { d -= D[i - 1] * E[i - 1] * E[i - 1]; e -= D[i - 1] * E[i - 1] * F[i - 1]; q -= E[i - 1] * z[i - 1]; } if (i > 1) { d -= D[i - 2] * F[i - 2] * F[i - 2]; q -= F[i - 2] * z[i - 2]; }
+      D[i] = d; E[i] = e / d; F[i] = f / d; z[i] = q;
+    }
+    for (let i = N - 1; i >= 0; i--) z[i] = z[i] / D[i] - (i < N - 1 ? E[i] * z[i + 1] : 0) - (i < N - 2 ? F[i] * z[i + 2] : 0); return z;
+  };
+  for (let k = 0; k < 12; k++) {                       // فرق نقطة وحدة غالبًا تقريب، وفرق مستمر على عدة نقاط يعني المسار ابتعد فعلًا
+    x = solve(X); y = solve(Y); let bad = false; const M = new Uint8Array(N);
+    for (let i = 1; i < N - 1; i++) {
+      let a = 0, b = 0, c = 0; for (let j = Math.max(0, i - 2); j <= i + 2 && j < N; j++) if (W[j] >= 1) { a += x[j] - X[j]; b += y[j] - Y[j]; c++; }
+      if (c && (Math.hypot(a, b) / c > px * .6 || (W[i] >= 1 && Math.hypot(x[i] - X[i], y[i] - Y[i]) > px))) { bad = true; for (let j = Math.max(0, i - 7); j <= Math.min(N - 1, i + 7); j++) M[j] = 1; }
+    }
+    if (!bad) break; for (let i = 0; i < N; i++) if (M[i]) L[i] *= .35;
+  }
+  const o = [x[0], y[0], P[0]]; let c = 0, l = 0;         // نحفظ النقاط اللي لها لزوم فقط
+  for (let i = 1; i < N - 1; i++) { const a = x[i] - x[i - 1], b = y[i] - y[i - 1]; l += Math.hypot(a, b); c += Math.abs(turn(a, b, x[i + 1] - x[i], y[i + 1] - y[i])); if (l >= px * 4 || (c > .12 && l > px * .8)) { o.push(x[i], y[i], P[i]); l = c = 0; } }
+  o.push(x[N - 1], y[N - 1], P[N - 1]); return o;
+}
+// الكتابة القديمة محفوظة مثل ما هي، فنعرف حجم البكسل من فروق النقاط. صفر يعني مو مقرّبة
+function grid(pts) {
+  const d = []; for (let i = 3; i < pts.length; i++) if (i % 3 < 2) { const v = Math.abs(pts[i] - pts[i - 3]); if (v > .06) d.push(v); } if (d.length < 8) return 0; d.sort((a, b) => a - b);
+  let g = d[d.length * .05 | 0]; if (g < .25) return 0; const q = d.filter(v => v < g * 1.3); g = q.reduce((a, b) => a + b) / q.length; const t = d.filter(v => v < g * 4.5);
+  return t.filter(v => Math.abs(v / g - Math.round(v / g)) * g < .08).length > t.length * .92 ? g : 0;
+}
+const ready = o => { const p = points(o), g = grid(p); return g ? calm(p, g) : p; };
+
 // محرك الحبر: خط وسط ناعم، وحوله شريط مقسوم عند المنعطفات الحادة وفيها دائرة. كل القطع بنفس اتجاه الدوران، فما يطلع فيها فراغ أو عقدة.
 function trace(out, k, w, pts, sim) {
   const o = OPT[k], W = w * o.f, step = Math.min(.6, Math.max(.3, w * .22)); let X = [], Y = [], P = [], n = pts.length / 3;
@@ -50,7 +90,7 @@ function trace(out, k, w, pts, sim) {
   // تنعيم على الأجزاء الهادية فقط، والزوايا وأسنان الحروف تبقى مثل ما انكتبت
   for (let z = 0; z < 3; z++) {
     const a = [...X], b = [...Y];
-    for (let i = 1; i < n - 1; i++) { const t = Math.abs(turn(X[i] - X[i - 1], Y[i] - Y[i - 1], X[i + 1] - X[i], Y[i + 1] - Y[i])), m = .25 * Math.min(1, Math.max(0, (.7 - t) / .4)); a[i] += m * (X[i - 1] + X[i + 1] - 2 * X[i]); b[i] += m * (Y[i - 1] + Y[i + 1] - 2 * Y[i]); }
+    for (let i = 1; i < n - 1; i++) { const t = Math.abs(turn(X[i] - X[i - 1], Y[i] - Y[i - 1], X[i + 1] - X[i], Y[i + 1] - Y[i])), m = .25 * Math.min(1, Math.max(0, (.7 - t) / .4)) * Math.min(1, (step * 1.4 / Math.max(D[i + 1] - D[i], D[i] - D[i - 1])) ** 2); a[i] += m * (X[i - 1] + X[i + 1] - 2 * X[i]); b[i] += m * (Y[i - 1] + Y[i + 1] - 2 * Y[i]); }
     X = a; Y = b;
   }
   const tip = o.tip ? i => { const a = Math.min(1, D[i] / (w * 4)), b = Math.min(1, (D[n - 1] - D[i]) / (w * 6)); return Math.sin(Math.min(a, b) * Math.PI / 2); } : () => 1, R = P.map((p, i) => Math.max(.05, rad(p) * tip(i)));
@@ -91,12 +131,12 @@ function inkSvg(k, w, pts, sim) {
 // الأشكال والخطوط المستقيمة ترسم كخط، والباقي حبر
 export const isLine = o => o.k === 'l' || (o.k === 'h' && !!o.g);
 function lineSvg(pts, closed) { let s = `M${n(pts[0])} ${n(pts[1])}`; if (pts.length === 3) return s + `L${n(pts[0] + .1)} ${n(pts[1])}`; for (let i = 3; i < pts.length; i += 3) s += `L${n(pts[i])} ${n(pts[i + 1])}`; return s + (closed ? 'Z' : ''); }
-export function svgOf(o) { const p = points(o); return isLine(o) ? lineSvg(p, o.z) : inkSvg(o.k, o.w, p, o.s); }
+export function svgOf(o) { const p = points(o); return isLine(o) ? lineSvg(p, o.z) : inkSvg(o.k, o.w, ready(o), o.s); }
 export function linePath(q, closed) {
   const p = new Path2D(), n = q.length; p.moveTo(q[0], q[1]); if (n === 3) { p.lineTo(q[0] + .1, q[1]); return p; }
   for (let i = 3; i < n; i += 3) p.lineTo(q[i], q[i + 1]); if (closed) p.closePath(); return p;
 }
-const pathOf = o => { const c = C(o); return c.path ||= isLine(o) ? linePath(points(o), o.z) : inkPath(o.k, o.w, points(o), o.s); };
+const pathOf = o => { const c = C(o); return c.path ||= isLine(o) ? linePath(points(o), o.z) : inkPath(o.k, o.w, ready(o), o.s); };
 
 export function bbox(o) {
   const c = C(o); if (c.bb) return c.bb;
