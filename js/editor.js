@@ -211,7 +211,9 @@ const pageAt = (wx, wy) => pages.find(p => wy >= p.y - GAP / 2 && wy < p.y + p.m
 export const penLog = { strokes: 0, cancelled: 0, joined: 0, missed: 0, repeated: 0, gap: 0, frame: 0 };
 const KEEP = new Set(['f', 'b', 'r', 'p', 'h', 'e']);
 // Safari يكرر نقاط القلم أحيانًا أو يرسلها متأخرة، فناخذ الجديد فقط
+let still = 0;
 function feed(e) {
+  if (cur.mv) { const [x, y] = xy(e), m = cur.mv, l = m.at(-1); if (!l || e.timeStamp > l[0]) m.push([e.timeStamp, x, y]); if (m.length > 24) m.shift(); clearTimeout(still); still = setTimeout(() => { if (cur?.mv) { cur.mv.length = 0; ov(); } }, 50); }      // وقف القلم: يرجع الحبر لمكانه بالضبط
   const l = e.getCoalescedEvents?.() || [], c0 = cur, [ex, ey] = xy(e), seen = c0.seen ||= []; let took = false;
   if (e.pointerType === 'pen') { const d = e.timeStamp - (c0.at || e.timeStamp); if (d > penLog.gap && d < 500 && Math.hypot(ex - c0.px, ey - c0.py) > 25) penLog.gap = Math.round(d); c0.at = e.timeStamp; }
   const put = (a, b, c) => { c0.px = a; c0.py = b; seen.push(a, b); if (seen.length > 64) seen.splice(0, 2); took = true; cur.move(...local(a, b), c.pressure, c); };
@@ -269,10 +271,13 @@ stage.addEventListener('pointermove', e => {
     if (g) pan(e.timeStamp); return;
   }
   if (g?.mouse === e.pointerId) { view.x += x - g.x; view.y += y - g.y; g.x = x; g.y = y; moved(); return; }
-  if (T.tool === 'e' && !cur) { eraserDot = [x, y]; dot(); }
+  if (!cur && (T.tool === 'e' || (e.pointerType === 'pen' && isPen(T.tool)))) { eraserDot = [x, y]; dot(); clearTimeout(near); if (T.tool !== 'e') near = setTimeout(() => { eraserDot = null; dot(); }, 900); }
 });
-let eraserDot = null;
-function dot() { const d = $('#dot'); const show = T.tool === 'e' && eraserDot; d.hidden = !show; if (show) { const r = T.e.w * view.s; d.style.cssText = `width:${r}px;height:${r}px;transform:translate(${eraserDot[0] - r / 2}px,${eraserDot[1] - r / 2}px)`; } }
+let eraserDot = null, near = 0;
+function dot() {                                       // الممحاة دائرة بحجمها، والقلم نقطة بلونه وسماكته تبان قبل ما يلمس الشاشة
+  const d = $('#dot'), t = T.tool, show = eraserDot && (t === 'e' || isPen(t)); d.hidden = !show; if (!show) return; const r = Math.max(t === 'e' ? 0 : 3, T[t].w * view.s * (t === 'f' || t === 'b' ? .84 : 1)), p = t !== 'e' && pageAt(...world(...eraserDot));
+  d.style.cssText = `width:${r}px;height:${r}px;transform:translate(${eraserDot[0] - r / 2}px,${eraserDot[1] - r / 2}px)` + (t === 'e' ? '' : `;border:0;opacity:${t === 'h' ? .4 : .55};background:${K.showColor(T[t].c, p && isDark(p))}`);
+}
 stage.addEventListener('pointerleave', () => { eraserDot = null; dot(); });
 // انقطاع من النظام ما يرمي اللي انكتب: نحفظه مثل ما هو
 function finish(ok) { const c = cur; cur = null; clearTimeout(c.hold); ok || c.keep ? c.end?.() : c.cancel?.(); overlay(); if (tiles.busy) { tiles.busy = false; tiles.wake(); bgQueue(); } }
@@ -323,6 +328,7 @@ const local = (x, y) => { const [a, b] = world(x, y); return [a - cur.p.x, b - c
 
 // ——— بداية كل أداة ———
 function start(e, x, y) {
+  if (eraserDot && T.tool !== 'e') { eraserDot = null; clearTimeout(near); dot(); }
   const [wx, wy] = world(x, y); let t = T.tool; if (e.buttons & 32) t = 'e';
   if (sel && onSel(x, y)) return grab(e, x, y);
   if (sel) { clearSel(); if (t === 't') return; }
@@ -352,7 +358,9 @@ function ink(ctx, k, x, y, pr) {
   const bits = []; let from = 0, box = null;            // قطع الخط الثابتة، وآخر مستطيل انرسم
   const bbOf = q => { let a = 1e9, b = 1e9, d = -1e9, e = -1e9; for (let i = 0; i < q.length; i += 3) { a = Math.min(a, q[i]); b = Math.min(b, q[i + 1]); d = Math.max(d, q[i]); e = Math.max(e, q[i + 1]); } const m = w + 2 / view.s; return [a - m, b - m, d + m, e + m]; };
   const arm = () => { clearTimeout(cur.hold); if (T.hold) cur.hold = setTimeout(() => { if (!cur) return; const r = K.recognise(pts, 60 / view.s); if (r) { const b = K.joinBB(r.pts.flatMap((v, i) => i % 3 ? [] : [[v, r.pts[i + 1], v, r.pts[i + 1]]])); snap = { ...r, from: r.pts, cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2, ex: hx, ey: hy }; navigator.vibrate?.(8); ov(); } }, 560); };
-  cur = { ...ctx,
+  // رأس الحبر المتوقع
+  const lead = () => { if (ctx.type !== 'pen' || snap || cur?.mv == null) return []; const o = [], z = pts.at(-1); for (const [a, b] of K.ahead(cur.mv, 24)) { const q = local(a, b); o.push(q[0], q[1], z); } return o; };
+  cur = { ...ctx, mv: [],
     move(nx, ny, q) {
       if (snap) {                              // والقلم ثابت: الخط يلحق القلم، والشكل يكبر ويصغر معه
         if (snap.kind === 'line') { const [ax, ay] = snap.pts, L = Math.hypot(nx - ax, ny - ay); snap.pts = K.shapePts('line', ax, ay, Math.abs(nx - ax) < L * .03 ? ax : nx, Math.abs(ny - ay) < L * .03 ? ay : ny); }
@@ -370,13 +378,13 @@ function ink(ctx, k, x, y, pr) {
     step() {
       if (snap || (k !== 'f' && k !== 'b')) return false; const t = C.tail(), H = C.head;
       while (H.length - from > 150) { const q = H.slice(Math.max(0, from - 24), from + 123); bits.push([K.inkPath(k, w, q, sim), bbOf(q)]); from += 120; }
-      const q = H.slice(Math.max(0, from - 24)).concat(t), bb = bbOf(q), r = box ? K.joinBB([box, bb]) : bb, o = { k, c, w, live: 1 }; box = bb;
+      const q = H.slice(Math.max(0, from - 24)).concat(t, lead()), bb = bbOf(q), r = box ? K.joinBB([box, bb]) : bb, o = { k, c, w, live: 1 }; box = bb;
       lg.save(); worldT(lg); lg.translate(p.x, p.y); lg.beginPath(); lg.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]); lg.clip(); lg.clearRect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
       for (const [path, b] of bits) if (K.hitBB(b, r)) K.drawObj(lg, o, dark, null, path); K.drawObj(lg, o, dark, null, K.inkPath(k, w, q, sim)); lg.restore(); return true;
     },
     draw(g) {
       if (snap) { K.drawObj(g, { k: k === 'h' ? 'h' : 'l', c, w: k === 'h' ? w : w * .9, g: 1, live: 1 }, dark, null, (K.linePath(snap.pts, snap.z))); return; }
-      K.drawObj(g, { k, c, w, live: 1 }, dark, null, K.inkPath(k, w, k === 'h' && pts.length === 6 ? pts : C.all(), sim));
+      K.drawObj(g, { k, c, w, live: 1 }, dark, null, K.inkPath(k, w, k === 'h' && pts.length === 6 ? pts : C.all().concat(lead()), sim));
     },
     end() {
       const o = snap ? K.mkStroke(k === 'h' ? 'h' : 'l', c, k === 'h' ? w : w * .9, snap.pts, { ...(snap.z && { z: 1 }), ...(k === 'h' && { g: 1 }) }) : K.mkStroke(k, c, w, k === 'h' && pts.length === 6 ? pts : C.all(), sim ? { s: 1 } : {});

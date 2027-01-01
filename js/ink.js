@@ -80,6 +80,16 @@ function relax(X, Y, W, px, from) {
   }
   return [x, y];
 }
+// الشاشة تتأخر لحظة عن القلم، فنتوقع وين بيكون بعد H مللي ونرسم له. للعرض فقط وما ينحفظ.
+// m: آخر حركات [وقت، س، ص] بالبكسل. التوقع يلف مع اللفة، ويقصر أو يختفي إذا القلم بطيء أو غيّر اتجاهه.
+export function ahead(m, H) {
+  const n = m.length; if (n < 4) return []; const e = m[n - 1], back = (i, ms) => { let j = i; while (j > 0 && m[i][0] - m[j][0] < ms) j--; return j; };
+  const a = back(n - 1, 24), b = back(a, 24); if (a === b || a === n - 1) return []; const v = (i, j) => { const d = m[i][0] - m[j][0] || 1; return [(m[i][1] - m[j][1]) / d, (m[i][2] - m[j][2]) / d]; };
+  const p = v(n - 1, a), q = v(a, b), s1 = Math.hypot(...p), s0 = Math.hypot(...q); if (s1 < .06 || !s0) return [];
+  const turn = Math.atan2(q[0] * p[1] - q[1] * p[0], q[0] * p[0] + q[1] * p[1]), gap = (m[n - 1][0] - m[b][0]) / 2 || 1, w = Math.max(-.03, Math.min(.03, turn / gap));
+  const sure = Math.max(0, 1 - Math.abs(turn) / 1.6) * Math.min(1, (s1 - .06) / .15), slow = Math.min(1, s1 / s0), T = H * sure, o = [];
+  let th = Math.atan2(p[1], p[0]) + w * gap * .5, x = e[1], y = e[2], sp = s1 * (.4 + .6 * slow), K = 5; for (let i = 0; i < K; i++) { th += w * T / K; x += Math.cos(th) * sp * T / K; y += Math.sin(th) * sp * T / K; o.push([x, y]); } return o;
+}
 // الكتابة القديمة محفوظة مثل ما هي، فنعرف حجم البكسل من فروق النقاط. صفر يعني مو مقرّبة
 function grid(pts) {
   const d = []; for (let i = 3; i < pts.length; i++) if (i % 3 < 2) { const v = Math.abs(pts[i] - pts[i - 3]); if (v > .06) d.push(v); } if (d.length < 8) return 0; d.sort((a, b) => a - b);
