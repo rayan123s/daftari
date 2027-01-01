@@ -68,6 +68,7 @@ export async function pageTitle(m) {
   }
   const ok = L.map(l => ({ ...l, t: l.t.replace(/\s+/g, ' ').trim() })).filter(l => (l.t.match(/\p{L}/gu) || []).length >= Math.max(4, l.t.length * .5)), top = Math.max(0, ...ok.map(l => l.fs)), i = ok.findIndex(l => l.fs > top * .97); if (i < 0) return '';
   let t = ok[i].t; if (ok[i + 1] && t.length < 28 && ok[i + 1].fs > top * .97 && Math.abs(ok[i].y - ok[i + 1].y) < top * 1.8 && ok.filter(l => l.fs > top * .97).length < 4) t += ' ' + ok[i + 1].t;
+  if (/[A-Za-z]{4}/.test(t) && /[\u0600-\u06ff]/.test(t)) t = t.replace(/[\u0600-\u06ff\ufb50-\ufeff]+/g, ' ').replace(/\s+/g, ' ').trim();      // العربي جنب الإنجليزي يطلع من PDF مقلوب
   return t.length > 60 ? t.slice(0, 60).replace(/\s\S*$/, '') : t;
 }
 export const pageItems = m => onDoc(m, 'items', [m.n, m.w]);
@@ -278,8 +279,8 @@ export async function buildPdf(note) {
       if (o.k === 's') { if (o.pb) await imageReady(o.pb); const c = document.createElement('canvas'), s = Math.min(4, 2000 / Math.max(o.w, o.h)); c.width = Math.ceil(o.w * s); c.height = Math.ceil(o.h * s); const g = c.getContext('2d'); g.scale(s, s); g.translate(-o.x, -o.y); K.drawObj(g, o, dark, image); await raster(c, o.x, o.y, o.w, o.h); continue; }
       if (o.k === 'm') { const q = { x: o.x, y: H - o.y - o.h, width: o.w, height: o.h }, c = hex(o.c, dark); pg.drawRectangle(o.o ? { ...q, borderColor: c, borderWidth: 1, borderDashArray: [5, 4], borderOpacity: .8 } : { ...q, color: c }); continue; }
       const path = K.svgOf(o); if (!path) continue; const col = hex(o.c, dark);
-      if (K.isLine(o.k)) pg.drawSvgPath(path, { x: 0, y: H, borderColor: col, borderWidth: o.w, borderLineCap: LineCapStyle.Round, borderOpacity: o.k === 'h' ? .5 : alpha(o.c), blendMode: o.k === 'h' && !dark ? BlendMode.Multiply : BlendMode.Normal });
-      else pg.drawSvgPath(path, { x: 0, y: H, color: col, opacity: o.k === 'p' ? .7 : alpha(o.c) });
+      if (K.isLine(o)) pg.drawSvgPath(path, { x: 0, y: H, borderColor: col, borderWidth: o.w, borderLineCap: LineCapStyle.Round, borderOpacity: o.k === 'h' ? .5 : alpha(o.c), blendMode: o.k === 'h' && !dark ? BlendMode.Multiply : BlendMode.Normal });
+      else pg.drawSvgPath(path, { x: 0, y: H, color: col, opacity: o.k === 'h' ? .5 : o.k === 'p' ? .7 : alpha(o.c), blendMode: o.k === 'h' && !dark ? BlendMode.Multiply : BlendMode.Normal });
     }
   }
   return new Blob([await out.save()], { type: 'application/pdf' });

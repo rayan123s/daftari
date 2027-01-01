@@ -352,12 +352,12 @@ function ink(ctx, k, x, y, pr) {
       }
       const n = pts.length, d = Math.hypot(nx - pts[n - 3], ny - pts[n - 2]); if (d < .4 / view.s) return;
       if (k === 'h' && (st || cur.alt)) pts = [pts[0], pts[1], .5, nx, Math.abs(ny - pts[1]) < 14 ? pts[1] : ny, .5];
-      else pts.push(nx, ny, sim ? .5 : q || .1);
+      else pts.push(nx, ny, sim ? .5 : q || pts[n - 1]);      // ضغط صفر يعني القراءة ما وصلت
       if (Math.hypot(nx - hx, ny - hy) > 3.2 / view.s) { hx = nx; hy = ny; arm(); }
     },
     draw(g) {
-      if (snap) { K.drawObj(g, { k: k === 'h' ? 'h' : 'l', c, w: k === 'h' ? w : w * .9, live: 1 }, dark, null, (K.linePath(snap.pts, false, snap.z))); return; }
-      K.drawObj(g, { k, c, w, live: 1 }, dark, null, K.isLine(k) ? K.linePath(pts, true) : K.outlinePath(K.outline(k, w, pts, sim)));
+      if (snap) { K.drawObj(g, { k: k === 'h' ? 'h' : 'l', c, w: k === 'h' ? w : w * .9, g: 1, live: 1 }, dark, null, (K.linePath(snap.pts, snap.z))); return; }
+      K.drawObj(g, { k, c, w, live: 1 }, dark, null, K.inkPath(k, w, pts, sim));
     },
     end() {
       const o = snap ? K.mkStroke(k === 'h' ? 'h' : 'l', c, k === 'h' ? w : w * .9, snap.pts, { ...(snap.z && { z: 1 }), ...(k === 'h' && { g: 1 }) }) : K.mkStroke(k, c, w, pts, sim ? { s: 1 } : {});
@@ -394,7 +394,7 @@ function shape(ctx, x, y) {
     let dx = nx - x, dy = ny - y; if (cur.alt && K.closedShape(k)) { const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = m * Math.sign(dx); dy = m * Math.sign(dy); }
     if (!K.closedShape(k)) { const d = Math.hypot(dx, dy); if (Math.abs(dy) < d * .035) dy = 0; if (Math.abs(dx) < d * .035) dx = 0; }
     pts = Math.hypot(dx, dy) > 4 ? K.shapePts(k, x, y, x + dx, y + dy) : null; },
-    draw(g) { if (pts) K.drawObj(g, { k: 'l', c, w }, isDark(p), null, (K.linePath(pts, false, K.closedShape(k)))); },
+    draw(g) { if (pts) K.drawObj(g, { k: 'l', c, w }, isDark(p), null, (K.linePath(pts, K.closedShape(k)))); },
     end() { if (!pts) return; const o = K.mkStroke('l', c, w, pts, K.closedShape(k) ? { z: 1 } : {}); add(p, o); select(p, [o], true); } };
 }
 

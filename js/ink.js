@@ -1,5 +1,4 @@
 // محرّك الحبر: ترميز النقاط، رسم الأقلام، الورق، الأشكال، والممحاة.
-import { getStroke } from '../vendor/perfect-freehand.js';
 import { uid } from './util.js';
 export const FONT = '"Readex Pro",system-ui,sans-serif';
 export const INK = '#1f1a3d';
@@ -27,45 +26,77 @@ const C = o => { let c = cache.get(o); if (!c) cache.set(o, c = {}); return c; }
 export const points = o => { const c = C(o); return c.pts ||= decode(o.d); };
 export function mkStroke(k, c, w, pts, extra) { const o = { i: uid(), k, c, w, d: encode(pts), ...extra }; C(o).pts = decode(o.d); return o; }
 
-const OPT = {
-  f: { thinning: .62, smoothing: .5, streamline: .32, f: 1 },
-  b: { thinning: .12, smoothing: .5, streamline: .32, f: .8 },
-  r: { thinning: .85, smoothing: .6, streamline: .45, f: 1.9, start: 1 },
-  p: { thinning: .35, smoothing: .35, streamline: .22, f: .95 },
-};
-export function outline(k, w, pts, sim) {
-  const o = OPT[k], a = [];
-  for (let i = 0; i < pts.length; i += 3) a.push([pts[i], pts[i + 1], sim ? .5 : Math.pow(pts[i + 2], .7)]);
-  const t = o.start ? { start: { taper: w * 4 }, end: { taper: w * 6 } } : {};
-  return getStroke(a, { size: w * o.f, thinning: o.thinning, smoothing: o.smoothing, streamline: o.streamline, simulatePressure: !!sim, last: true, ...t });
+// شكل كل قلم: كم يتأثر العرض بالضغط، والعرض الأساسي، وهل الأطراف مدببة
+const OPT = { f: { thin: .62, f: 1 }, b: { thin: .12, f: .8 }, r: { thin: .85, f: 1.9, tip: 1 }, p: { thin: .35, f: .95 }, h: { thin: 0, f: 1 } };
+// محرك الحبر: خط وسط ناعم، وحوله شريط مقسوم عند المنعطفات الحادة وفيها دائرة. كل القطع بنفس اتجاه الدوران، فما يطلع فيها فراغ أو عقدة.
+function trace(out, k, w, pts, sim) {
+  const o = OPT[k], W = w * o.f, step = Math.min(.6, Math.max(.3, w * .22)); let X = [], Y = [], P = [], n = pts.length / 3;
+  const pr = i => sim || !o.thin ? .5 : Math.pow(pts[i * 3 + 2], .7), rad = p => Math.max(.05, W * (.5 - o.thin * (.5 - p)));
+  // نجمع النقاط المتلاصقة بمتوسطها، فتروح رجفة الشاشة. البداية والنهاية مكانهم بالضبط.
+  let sx = 0, sy = 0, sp = 0, c = 0, lx = pts[0], ly = pts[1]; X.push(lx); Y.push(ly); P.push(pr(0));
+  for (let i = 1; i < n; i++) {
+    const x = pts[i * 3], y = pts[i * 3 + 1]; sx += x; sy += y; sp += pr(i); c++;
+    if (i === n - 1 ? Math.hypot(x - lx, y - ly) > 1e-3 || X.length > 1 : Math.hypot(x - lx, y - ly) >= step) { const e = i === n - 1; X.push(e ? x : sx / c); Y.push(e ? y : sy / c); P.push(sp / c); lx = x; ly = y; sx = sy = sp = c = 0; }
+  }
+  n = X.length; let len = 0; for (let i = 1; i < n; i++) len += Math.hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]);
+  if (n < 2 || len < W * .25) return out.disc((X[0] + X[n - 1]) / 2, (Y[0] + Y[n - 1]) / 2, rad(Math.max(.55, ...P)) * (o.thin ? 1.12 : 1));      // نقطة
+  if (o.thin && len < W * 3) { const m = .55 * (1 - len / W / 3); P = P.map(p => Math.max(p, m)); }      // النقطة الخفيفة تبان كاملة
+  // الضغط يتغيّر بهدوء على طول الخط، ولو جت قراءة غلط ما تخصّر الخط
+  const L = W * 1.3, D = [0]; for (let i = 1; i < n; i++) D[i] = D[i - 1] + Math.hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]);
+  const mean = (i, d) => { let s = 0, m = 0; for (const a = D[i]; i >= 0 && i < n && Math.abs(D[i] - a) <= L * 1.5; i += d) { s += P[i]; m++; } return s / m; };
+  const p0 = mean(0, 1), p1 = mean(n - 1, -1); let q = p1;
+  for (let i = n - 1; i >= 0; i--) { if (i < n - 1) q += (P[i] - q) * (1 - Math.exp((D[i] - D[i + 1]) / L)); P[i] = q; } q = p0;
+  for (let i = 0; i < n; i++) { if (i) q += (P[i] - q) * (1 - Math.exp((D[i - 1] - D[i]) / L)); P[i] = q; }
+  // تنعيم على الأجزاء الهادية فقط، والزوايا وأسنان الحروف تبقى مثل ما انكتبت
+  for (let z = 0; z < 3; z++) {
+    const a = [...X], b = [...Y];
+    for (let i = 1; i < n - 1; i++) { const t = Math.abs(turn(X[i] - X[i - 1], Y[i] - Y[i - 1], X[i + 1] - X[i], Y[i + 1] - Y[i])), m = .25 * Math.min(1, Math.max(0, (.7 - t) / .4)); a[i] += m * (X[i - 1] + X[i + 1] - 2 * X[i]); b[i] += m * (Y[i - 1] + Y[i + 1] - 2 * Y[i]); }
+    X = a; Y = b;
+  }
+  const tip = o.tip ? i => { const a = Math.min(1, D[i] / (w * 4)), b = Math.min(1, (D[n - 1] - D[i]) / (w * 6)); return Math.sin(Math.min(a, b) * Math.PI / 2); } : () => 1, R = P.map((p, i) => Math.max(.05, rad(p) * tip(i)));
+  // منحنى ناعم يمر بين النقاط، وتفاصيله أكثر وقت اللفة
+  const x = [X[0]], y = [Y[0]], r = [R[0]], add = (a, b, d) => { const m = x.length - 1; if (Math.hypot(a - x[m], b - y[m]) > .02) { x.push(a); y.push(b); r.push(d); } };
+  for (let i = 1; i < n - 1; i++) {
+    const ax = i === 1 ? X[0] : (X[i - 1] + X[i]) / 2, ay = i === 1 ? Y[0] : (Y[i - 1] + Y[i]) / 2, ar = i === 1 ? R[0] : (R[i - 1] + R[i]) / 2, e = i === n - 2, bx = e ? X[n - 1] : (X[i] + X[i + 1]) / 2, by = e ? Y[n - 1] : (Y[i] + Y[i + 1]) / 2, br = e ? R[n - 1] : (R[i] + R[i + 1]) / 2;
+    const t = Math.abs(turn(X[i] - ax, Y[i] - ay, bx - X[i], by - Y[i])), m = t < .1 ? 1 : t < .4 ? 2 : t < 1 ? 4 : 8;
+    for (let j = 1; j <= m; j++) { const u = j / m, v = 1 - u; add(v * v * ax + 2 * u * v * X[i] + u * u * bx, v * v * ay + 2 * u * v * Y[i] + u * u * by, v * v * ar + 2 * u * v * R[i] + u * u * br); }
+  }
+  if (n === 2) add(X[1], Y[1], R[1]);
+  const N = x.length; if (N < 2) return out.disc(x[0], y[0], r[0]);
+  const ux = [], uy = [], l = []; for (let i = 0; i < N - 1; i++) { const d = l[i] = Math.hypot(x[i + 1] - x[i], y[i + 1] - y[i]); ux[i] = (x[i + 1] - x[i]) / d; uy[i] = (y[i + 1] - y[i]) / d; }
+  out.disc(x[0], y[0], r[0]); let A = [x[0] + uy[0] * r[0], y[0] - ux[0] * r[0]], B = [x[0] - uy[0] * r[0], y[0] + ux[0] * r[0]];
+  const put = (i, a, b) => { A.push(x[i] + b * r[i], y[i] - a * r[i]); B.push(x[i] - b * r[i], y[i] + a * r[i]); };
+  for (let i = 1; i < N - 1; i++) {
+    const t = Math.abs(turn(ux[i - 1], uy[i - 1], ux[i], uy[i]));
+    if (t > .5 || r[i] * t > .75 * Math.min(l[i - 1], l[i])) { put(i, ux[i - 1], uy[i - 1]); out.band(A, B); out.disc(x[i], y[i], r[i]); A = []; B = []; put(i, ux[i], uy[i]); }
+    else { const a = ux[i - 1] + ux[i], b = uy[i - 1] + uy[i], h = Math.hypot(a, b); put(i, a / h, b / h); }
+  }
+  put(N - 1, ux[N - 2], uy[N - 2]); out.band(A, B); out.disc(x[N - 1], y[N - 1], r[N - 1]);
+}
+const turn = (a, b, c, d) => Math.atan2(a * d - b * c, a * c + b * d);
+// جانب الشريط كمنحنى يبدأ وينتهي في مكانه بالضبط
+function side(q, line, quad) {
+  const n = q.length; for (let i = 2; i < n - 2; i += 2) { const e = i === n - 4; quad(q[i], q[i + 1], e ? q[n - 2] : (q[i] + q[i + 2]) / 2, e ? q[n - 1] : (q[i + 1] + q[i + 3]) / 2); } if (n === 4) line(q[2], q[3]);
+}
+const back = q => { const o = []; for (let i = q.length - 2; i >= 0; i -= 2) o.push(q[i], q[i + 1]); return o; };
+export function inkPath(k, w, pts, sim) {
+  const p = new Path2D(), line = (a, b) => p.lineTo(a, b), quad = (a, b, c, d) => p.quadraticCurveTo(a, b, c, d);
+  trace({ disc(x, y, r) { p.moveTo(x + r, y); p.arc(x, y, r, 0, 2 * Math.PI); p.closePath(); }, band(A, B) { const C = back(B); p.moveTo(A[0], A[1]); side(A, line, quad); p.lineTo(C[0], C[1]); side(C, line, quad); p.closePath(); } }, k, w, pts, sim); return p;
 }
 const n = v => Math.round(v * 100) / 100;
-export function outlineSvg(ol) {
-  if (ol.length < 3) return '';
-  let s = `M${n(ol[0][0])} ${n(ol[0][1])}Q`;
-  for (let i = 0; i < ol.length; i++) { const a = ol[i], b = ol[(i + 1) % ol.length]; s += `${n(a[0])} ${n(a[1])} ${n((a[0] + b[0]) / 2)} ${n((a[1] + b[1]) / 2)} `; }
-  return s + 'Z';
+function inkSvg(k, w, pts, sim) {
+  let s = ''; const line = (a, b) => { s += `L${n(a)} ${n(b)}`; }, quad = (a, b, c, d) => { s += `Q${n(a)} ${n(b)} ${n(c)} ${n(d)}`; };
+  trace({ disc(x, y, r) { s += `M${n(x + r)} ${n(y)}A${n(r)} ${n(r)} 0 0 1 ${n(x - r)} ${n(y)}A${n(r)} ${n(r)} 0 0 1 ${n(x + r)} ${n(y)}Z`; }, band(A, B) { const C = back(B); s += `M${n(A[0])} ${n(A[1])}`; side(A, line, quad); line(C[0], C[1]); side(C, line, quad); s += 'Z'; } }, k, w, pts, sim); return s;
 }
-export function lineSvg(pts, smooth, closed) {
-  let s = `M${n(pts[0])} ${n(pts[1])}`;
-  if (pts.length === 3) return s + `L${n(pts[0] + .1)} ${n(pts[1])}`;
-  for (let i = 3; i < pts.length; i += 3)
-    s += smooth && i + 3 < pts.length ? `Q${n(pts[i])} ${n(pts[i + 1])} ${n((pts[i] + pts[i + 3]) / 2)} ${n((pts[i + 1] + pts[i + 4]) / 2)}` : `L${n(pts[i])} ${n(pts[i + 1])}`;
-  return s + (closed ? 'Z' : '');
-}
-export const isLine = k => k === 'h' || k === 'l';
-export function svgOf(o) { const p = points(o); return isLine(o.k) ? lineSvg(p, o.k === 'h' && !o.g, o.z) : outlineSvg(outline(o.k, o.w, p, o.s)); }
-// نبني المسار مباشرة بدون المرور بنص SVG، لأنه أخف بكثير
-export function outlinePath(ol) {
-  const p = new Path2D(), n = ol.length; if (n < 3) return p; p.moveTo(ol[0][0], ol[0][1]);
-  for (let i = 0; i < n; i++) { const a = ol[i], b = ol[(i + 1) % n]; p.quadraticCurveTo(a[0], a[1], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); } p.closePath(); return p;
-}
-export function linePath(q, smooth, closed) {
+// الأشكال والخطوط المستقيمة ترسم كخط، والباقي حبر
+export const isLine = o => o.k === 'l' || (o.k === 'h' && !!o.g);
+function lineSvg(pts, closed) { let s = `M${n(pts[0])} ${n(pts[1])}`; if (pts.length === 3) return s + `L${n(pts[0] + .1)} ${n(pts[1])}`; for (let i = 3; i < pts.length; i += 3) s += `L${n(pts[i])} ${n(pts[i + 1])}`; return s + (closed ? 'Z' : ''); }
+export function svgOf(o) { const p = points(o); return isLine(o) ? lineSvg(p, o.z) : inkSvg(o.k, o.w, p, o.s); }
+export function linePath(q, closed) {
   const p = new Path2D(), n = q.length; p.moveTo(q[0], q[1]); if (n === 3) { p.lineTo(q[0] + .1, q[1]); return p; }
-  for (let i = 3; i < n; i += 3) if (smooth && i + 3 < n) p.quadraticCurveTo(q[i], q[i + 1], (q[i] + q[i + 3]) / 2, (q[i + 1] + q[i + 4]) / 2); else p.lineTo(q[i], q[i + 1]);
-  if (closed) p.closePath(); return p;
+  for (let i = 3; i < n; i += 3) p.lineTo(q[i], q[i + 1]); if (closed) p.closePath(); return p;
 }
-const pathOf = o => { const c = C(o); if (!c.path) { const p = points(o); c.path = isLine(o.k) ? linePath(p, o.k === 'h' && !o.g, o.z) : outlinePath(outline(o.k, o.w, p, o.s)); } return c.path; };
+const pathOf = o => { const c = C(o); return c.path ||= isLine(o) ? linePath(points(o), o.z) : inkPath(o.k, o.w, points(o), o.s); };
 
 export function bbox(o) {
   const c = C(o); if (c.bb) return c.bb;
@@ -176,13 +207,10 @@ export function drawObj(ctx, o, dark, img, svgPath) {
     ctx.restore(); return;
   }
   const p = svgPath || pathOf(o);
-  if (isLine(o.k)) {
-    ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = o.w; ctx.lineJoin = ctx.lineCap = 'round';
-    if (o.k === 'h') { ctx.globalAlpha = dark ? .4 : .5; if (!dark && !o.live) ctx.globalCompositeOperation = 'multiply'; }
-    ctx.stroke(p); ctx.restore(); return;
-  }
-  ctx.fillStyle = o.k === 'p' ? pencilFill(ctx, col) : col;
-  ctx.fill(p);
+  ctx.save(); if (o.k === 'h') { ctx.globalAlpha = dark ? .4 : .5; if (!dark && !o.live) ctx.globalCompositeOperation = 'multiply'; }
+  if (isLine(o)) { ctx.strokeStyle = col; ctx.lineWidth = o.w; ctx.lineJoin = ctx.lineCap = 'round'; ctx.stroke(p); }
+  else { ctx.fillStyle = o.k === 'p' ? pencilFill(ctx, col) : col; ctx.fill(p); }
+  ctx.restore();
 }
 
 // ——— الورق ———
